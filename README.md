@@ -34,6 +34,9 @@ Player  ── GET video, Range: bytes=x-y ─────────▶ Teleth
 
 4. Set `TELEGRAM_CHATS` in `.env` using the signed channel/group IDs printed by
    `chats` (e.g. `-1001234567890,-1009876543210`), or public `@usernames`.
+   Alternatively (or in addition), set `TELEGRAM_FOLDER` (e.g. `Movies,Series`)
+   to auto-discover channels/groups placed in those Telegram chat folders, or
+   set `TELEGRAM_SAVED_MESSAGES=true` to index videos forwarded to Saved Messages.
 5. Start the service:
 
    ```sh
@@ -109,6 +112,14 @@ on codec support. The addon marks original files `notWebReady` conservatively.
 - The Telegram catalog has stable IDs like `tg:-1001234567890:456`. It supports
   search and pages of 100 items. Files with the same IMDb mapping appear as
   alternative streams, ordered by labeled resolution and then file size.
+- **Cross-catalog live search** (`TELEGRAM_LIVE_SEARCH=true`): when clicking an
+  IMDb movie or series episode in any other Stremio catalog (e.g. Cinemeta, Trakt,
+  or Search) that is not yet in the local index, the addon performs a bounded live
+  search across your configured Telegram sources (and optionally all joined
+  channels/groups when `TELEGRAM_SEARCH_ALL_CHATS=true`), indexes matching files,
+  and serves streams immediately.
+- **Chunk cache** (`CHUNK_CACHE_MB=32`): verified 512 KiB chunks are kept in a
+  bounded in-memory LRU cache to speed up startup probes and seeking.
 
 ### Telegram Series catalog
 

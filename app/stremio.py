@@ -15,7 +15,7 @@ async def fresh_addon_response(response: Response):
 
 
 router = APIRouter(dependencies=[Depends(fresh_addon_response)])
-LOCAL_ID = re.compile(r"tg:(-\d+):(\d+)")
+LOCAL_ID = re.compile(r"tg:(-?\d+):(\d+)")
 SERIES_KEY_PATTERN = r"(?:tt\d{7,10}|[a-f0-9]{32})"
 LOCAL_SERIES_ID = re.compile(rf"tgseries:({SERIES_KEY_PATTERN})")
 LOCAL_EPISODE_ID = re.compile(rf"tgseries:({SERIES_KEY_PATTERN}):([0-9]{{1,4}}):([0-9]{{1,4}})")
@@ -125,18 +125,30 @@ async def meta(request: Request, media_type: str, item_id: str):
 
 async def stream_records(request: Request, media_type: str, item_id: str) -> list[dict]:
     db = request.app.state.db
-    allowed = request.app.state.telegram.allowed_chats
+    telegram = request.app.state.telegram
+    allowed = telegram.allowed_chats
+    streamable = getattr(telegram, "streamable_chats", allowed)
+    live_enabled = (
+        request.app.state.settings.telegram_live_search and hasattr(telegram, "live_search")
+    )
     if media_type == "movie":
         if IMDB.fullmatch(item_id):
-            return await db.by_imdb(item_id, allowed)
+            records = await db.by_imdb(item_id, streamable)
+            if not records and live_enabled:
+                records = await telegram.live_search("movie", item_id)
+            return records
         record = await lookup_local(request, item_id)
         if not record:
             return []
-        return await db.by_imdb(record["imdb_id"], allowed) if record["imdb_id"] else [record]
+        return await db.by_imdb(record["imdb_id"], streamable) if record["imdb_id"] else [record]
     if media_type == "series":
         match = IMDB_EPISODE_ID.fullmatch(item_id)
         if match:
-            return await db.by_imdb(match[1], allowed, "series", int(match[2]), int(match[3]))
+            imdb_id, season, episode = match[1], int(match[2]), int(match[3])
+            records = await db.by_imdb(imdb_id, streamable, "series", season, episode)
+            if not records and live_enabled:
+                records = await telegram.live_search("series", imdb_id, season, episode)
+            return records
         match = LOCAL_EPISODE_ID.fullmatch(item_id)
         if match:
             return await db.series_files(match[1], allowed, int(match[2]), int(match[3]))

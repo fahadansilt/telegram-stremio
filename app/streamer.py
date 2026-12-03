@@ -74,14 +74,18 @@ class OwnedStreamingResponse(StreamingResponse):
 @router.api_route("/video/{chat_id}/{message_id}", methods=["GET", "HEAD"])
 async def video(request: Request, chat_id: int, message_id: int):
     telegram = request.app.state.telegram
-    if chat_id not in telegram.allowed_chats or message_id <= 0:
+    streamable = getattr(telegram, "streamable_chats", telegram.allowed_chats)
+    if chat_id not in streamable or message_id <= 0:
         raise HTTPException(404, "Video is not indexed")
     record = await request.app.state.db.get_file(chat_id, message_id)
     if record is None:
         raise HTTPException(404, "Video is not indexed")
     message = await telegram.get_message(chat_id, message_id)
     document = message.document
+    chunk_cache = getattr(request.app.state, "chunk_cache", None)
     if document.id != record["document_id"] or document.size != record["size"]:
+        if chunk_cache is not None:
+            chunk_cache.invalidate(record["document_id"])
         raise HTTPException(409, "Video changed; wait for the index to refresh")
     size = document.size
     etag = f'"tg-{document.id}-{size}"'
@@ -116,7 +120,7 @@ async def video(request: Request, chat_id: int, message_id: int):
 
     reader = read_document(
         telegram.client, document, lambda: telegram.get_message(chat_id, message_id),
-        start, end, request.app.state.settings.telegram_timeout,
+        start, end, request.app.state.settings.telegram_timeout, cache=chunk_cache,
     )
     try:
         # Fail with an HTTP error before committing 206 headers if Telegram can't read.

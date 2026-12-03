@@ -9,6 +9,8 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from telethon import errors, functions, types
 from telethon.client.downloads import _CdnRedirect
 
+from app.cache import ChunkCache
+
 CHUNK_SIZE = 512 * 1024
 
 
@@ -17,7 +19,17 @@ async def timed(awaitable, timeout: float):
         return await awaitable
 
 
-async def cdn_chunks(client, sender, redirect, start: int, end: int, timeout: float):
+async def cdn_chunks(
+    client,
+    sender,
+    redirect,
+    start: int,
+    end: int,
+    timeout: float,
+    cache: ChunkCache | None = None,
+    document_id: int | None = None,
+    document_size: int | None = None,
+):
     """Decrypt and authenticate complete hash blocks before exposing any CDN bytes.
 
     Hash/reupload requests go to the document's origin sender, not the account's DC.
@@ -71,6 +83,10 @@ async def cdn_chunks(client, sender, redirect, start: int, end: int, timeout: fl
                     raise OSError("Telegram CDN returned a truncated block")
             if not hmac.compare_digest(hashlib.sha256(plaintext).digest(), block.hash):
                 raise OSError("Telegram CDN integrity check failed")
+            if cache is not None and document_id is not None:
+                _cache_verified_cdn_block(
+                    cache, document_id, document_size, block.offset, plaintext
+                )
             stop = min(block.offset + block.limit, end + 1)
             yield bytes(plaintext[position - block.offset:stop - block.offset])
             position = stop
@@ -80,6 +96,26 @@ async def cdn_chunks(client, sender, redirect, start: int, end: int, timeout: fl
         await cdn.disconnect()
 
 
+def _cache_verified_cdn_block(
+    cache: ChunkCache,
+    document_id: int,
+    document_size: int | None,
+    block_offset: int,
+    plaintext: bytearray,
+) -> None:
+    """Store CHUNK_SIZE-aligned slices from a SHA-256 verified CDN block."""
+    block_end = block_offset + len(plaintext)
+    chunk_offset = block_offset + (-block_offset % CHUNK_SIZE)
+    while chunk_offset < block_end:
+        start_in_block = chunk_offset - block_offset
+        part = bytes(plaintext[start_in_block:start_in_block + CHUNK_SIZE])
+        if len(part) == CHUNK_SIZE or (
+            document_size is not None and chunk_offset + len(part) == document_size
+        ):
+            cache.put(document_id, chunk_offset, part)
+        chunk_offset += CHUNK_SIZE
+
+
 async def read_document(
     client,
     document,
@@ -87,10 +123,24 @@ async def read_document(
     start: int,
     end: int,
     timeout: float,
+    cache: ChunkCache | None = None,
 ) -> AsyncIterator[bytes]:
     position = start
     recovery_attempts = 0
     while position <= end:
+        while position <= end and cache is not None:
+            aligned_cached = position - position % CHUNK_SIZE
+            cached = cache.get(document.id, aligned_cached)
+            if cached is None:
+                break
+            skip = position - aligned_cached
+            data = cached[skip:skip + end - position + 1]
+            if not data:
+                break
+            position += len(data)
+            yield data
+        if position > end:
+            break
         aligned = position - position % CHUNK_SIZE
         iterator = client.iter_download(
             document, offset=aligned, request_size=CHUNK_SIZE,
@@ -102,21 +152,34 @@ async def read_document(
         try:
             offset = aligned
             while position <= end:
+                if offset > aligned and cache is not None:
+                    cached = cache.get(document.id, offset)
+                    if cached is not None:
+                        skip = max(0, position - offset)
+                        data = cached[skip:skip + end - position + 1]
+                        if data:
+                            position += len(data)
+                            yield data
+                            break
                 try:
                     chunk = await timed(anext(iterator), timeout)
                 except StopAsyncIteration as exc:
                     raise OSError("Telegram document ended before the requested range") from exc
                 if not chunk:
                     raise OSError("Telegram returned an empty chunk")
+                raw = bytes(chunk)
+                if cache is not None and offset % CHUNK_SIZE == 0:
+                    cache.put(document.id, offset, raw)
                 skip = max(0, position - offset)
-                data = bytes(chunk[skip:skip + end - position + 1])
-                offset += len(chunk)
+                data = raw[skip:skip + end - position + 1]
+                offset += len(raw)
                 if data:
                     position += len(data)
                     yield data
         except _CdnRedirect as exc:
             cdn_reader = cdn_chunks(
-                client, iterator._sender, exc.cdn_redirect, position, end, timeout
+                client, iterator._sender, exc.cdn_redirect, position, end, timeout,
+                cache=cache, document_id=document.id, document_size=document.size,
             )
             try:
                 async for chunk in cdn_reader:

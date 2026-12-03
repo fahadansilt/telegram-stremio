@@ -12,6 +12,13 @@ class Settings(BaseSettings):
     telegram_api_id: int = Field(gt=0)
     telegram_api_hash: SecretStr
     telegram_chats: str = ""
+    telegram_folder: str = ""
+    telegram_saved_messages: bool = False
+    telegram_live_search: bool = True
+    telegram_search_all_chats: bool = False
+    live_search_timeout: float = Field(default=6.0, gt=0, le=30)
+    live_search_negative_ttl: int = Field(default=900, ge=0)
+    chunk_cache_mb: int = Field(default=32, ge=0, le=512)
     data_dir: Path = Path("data")
     public_base_url: str = "http://localhost:8000"
     addon_token: SecretStr = SecretStr("")
@@ -48,6 +55,10 @@ class Settings(BaseSettings):
             if item:
                 result.append(int(item) if re.fullmatch(r"-?\d+", item) else item)
         return result
+
+    @property
+    def folders(self) -> list[str]:
+        return [item.strip() for item in self.telegram_folder.split(",") if item.strip()]
 
     @property
     def session_path(self) -> str:

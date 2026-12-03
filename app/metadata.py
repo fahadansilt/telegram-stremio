@@ -10,6 +10,41 @@ from app.media import episode_number, normalize
 
 log = logging.getLogger(__name__)
 IMDB = re.compile(r"\btt\d{7,10}\b")
+META_FIELDS = (
+    "name", "poster", "background", "description", "releaseInfo", "genres", "imdbRating",
+)
+
+
+def extract_year(meta: dict) -> int | None:
+    raw = str(meta.get("releaseInfo") or meta.get("year") or "")
+    match = re.match(r"(\d{4})", raw.strip())
+    return int(match[1]) if match else None
+
+
+def matches_target(
+    parsed: dict,
+    target_imdb: str,
+    target_title: str | None,
+    target_year: int | None,
+    media_type: str,
+    season: int | None = None,
+    episode: int | None = None,
+) -> bool:
+    if parsed.get("type") != media_type:
+        return False
+    if media_type == "series" and (
+        parsed.get("season"), parsed.get("episode")
+    ) != (season, episode):
+        return False
+    parsed_imdb = parsed.get("imdb_id")
+    if parsed_imdb:
+        return parsed_imdb == target_imdb
+    if not target_title or normalize(parsed.get("title", "")) != normalize(target_title):
+        return False
+    parsed_year = parsed.get("year")
+    if target_year and parsed_year and parsed_year != target_year:
+        return False
+    return True
 
 
 def parse_filename(filename: str, caption: str) -> dict | None:
@@ -62,14 +97,19 @@ class Metadata:
         return value
 
     async def get(self, imdb_id: str, media_type: str = "movie") -> dict:
+        _, _, clean = await self.lookup_target(imdb_id, media_type)
+        return clean
+
+    async def lookup_target(
+        self, imdb_id: str, media_type: str = "movie"
+    ) -> tuple[str | None, int | None, dict]:
         if not self.enabled:
-            return {}
+            return None, None, {}
         value = await self.request(f"meta/{media_type}/{imdb_id}.json")
-        meta = value.get("meta") or {}
-        # Store descriptive fields only; playback always uses our own IDs and routes.
-        return {key: meta[key] for key in (
-            "name", "poster", "background", "description", "releaseInfo", "genres", "imdbRating"
-        ) if key in meta}
+        raw_meta = value.get("meta") or {}
+        clean = {key: raw_meta[key] for key in META_FIELDS if key in raw_meta}
+        title = raw_meta.get("name")
+        return (str(title) if title else None), extract_year(raw_meta), clean
 
     async def match(self, parsed: dict) -> tuple[str | None, dict]:
         imdb_id = parsed["imdb_id"]

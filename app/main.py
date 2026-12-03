@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.cache import ChunkCache
 from app.config import Settings
 from app.database import Database
 from app.metadata import Metadata
@@ -29,6 +30,7 @@ def create_app(settings: Settings | None = None, telegram_factory=Telegram) -> F
         app.state.db = db
         app.state.telegram = telegram
         app.state.stream_slots = asyncio.Semaphore(settings.max_streams)
+        app.state.chunk_cache = ChunkCache(settings.chunk_cache_mb * 1024 * 1024)
         try:
             await telegram.connect()
             telegram.start()
@@ -58,6 +60,9 @@ def create_app(settings: Settings | None = None, telegram_factory=Telegram) -> F
             "status": "ok" if telegram.client.is_connected() else "disconnected",
             "indexed_files": rows[0]["count"], "last_sync": telegram.last_sync,
             "sync_error": telegram.sync_error,
+            "allowed_chats": len(telegram.allowed_chats),
+            "live_search": settings.telegram_live_search,
+            "chunk_cache": app.state.chunk_cache.stats(),
         }
 
     return app
