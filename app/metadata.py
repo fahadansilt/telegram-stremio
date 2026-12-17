@@ -11,7 +11,8 @@ from app.media import episode_number, normalize
 log = logging.getLogger(__name__)
 IMDB = re.compile(r"\btt\d{7,10}\b")
 META_FIELDS = (
-    "name", "poster", "background", "description", "releaseInfo", "genres", "imdbRating",
+    "name", "poster", "background", "description", "releaseInfo", "released",
+    "genres", "imdbRating",
 )
 
 

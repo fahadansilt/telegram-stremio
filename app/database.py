@@ -26,10 +26,23 @@ CREATE TABLE IF NOT EXISTS files (
     season INTEGER,
     episode INTEGER,
     series_key TEXT,
+    released TEXT,
     PRIMARY KEY (chat_id, message_id)
 );
 CREATE INDEX IF NOT EXISTS files_imdb ON files(imdb_id);
 CREATE INDEX IF NOT EXISTS files_date ON files(posted_at DESC);
+CREATE TABLE IF NOT EXISTS catalogs (
+    media_type TEXT NOT NULL DEFAULT 'movie',
+    id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    keywords TEXT NOT NULL DEFAULT '',
+    chat_ids TEXT NOT NULL DEFAULT '',
+    sort_by TEXT NOT NULL DEFAULT 'posted_at',
+    use_imdb_id INTEGER NOT NULL DEFAULT 1,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    position INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (media_type, id)
+);
 CREATE TABLE IF NOT EXISTS sync_state (
     chat_id INTEGER PRIMARY KEY,
     last_message_id INTEGER NOT NULL
@@ -68,7 +81,7 @@ class Database:
             columns = {row["name"] for row in await cursor.fetchall()}
         for name, definition in {
             "media_type": "TEXT NOT NULL DEFAULT 'movie'", "season": "INTEGER",
-            "episode": "INTEGER", "series_key": "TEXT",
+            "episode": "INTEGER", "series_key": "TEXT", "released": "TEXT",
         }.items():
             if name not in columns:
                 await self.connection.execute(f"ALTER TABLE files ADD COLUMN {name} {definition}")
@@ -98,6 +111,47 @@ class Database:
                          row["chat_id"], row["message_id"]),
                     )
             await self.connection.execute("PRAGMA user_version=2")
+        if version < 3:
+            async with self.connection.execute(
+                "SELECT chat_id,message_id,metadata FROM files WHERE released IS NULL"
+            ) as cursor:
+                async for row in cursor:
+                    try:
+                        meta = json.loads(row["metadata"])
+                    except (ValueError, TypeError):
+                        continue
+                    released = meta.get("released") if isinstance(meta, dict) else None
+                    if isinstance(released, str) and released.strip():
+                        await self.connection.execute(
+                            "UPDATE files SET released=? WHERE chat_id=? AND message_id=?",
+                            (released.strip()[:10], row["chat_id"], row["message_id"]),
+                        )
+            async with self.connection.execute("SELECT COUNT(*) FROM catalogs") as cursor:
+                if (await cursor.fetchone())[0] == 0:
+                    defaults = [
+                        ("movie", "telegram", "Telegram Movies", "", "", "posted_at", 0, 1, 0),
+                        ("series", "telegram", "Telegram Series", "", "", "posted_at", 0, 1, 1),
+                        (
+                            "movie", "malayalam", "Malayalam Movies",
+                            "malayalam,mal", "", "release_desc", 1, 1, 2,
+                        ),
+                        (
+                            "movie", "tamil", "Tamil Movies",
+                            "tamil,tam", "", "release_desc", 1, 1, 3,
+                        ),
+                        (
+                            "movie", "latest-ott", "Latest OTT Movies",
+                            "web-dl,webrip,ott,amzn,nf,netflix,prime,"
+                            "dsnp,hotstar,jhs,sony,zee5,aha,sunnxt,manoramamax",
+                            "", "release_desc", 1, 1, 4,
+                        ),
+                    ]
+                    await self.connection.executemany(
+                        "INSERT INTO catalogs (media_type,id,name,keywords,chat_ids,sort_by,"
+                        "use_imdb_id,enabled,position) VALUES (?,?,?,?,?,?,?,?,?)",
+                        defaults,
+                    )
+            await self.connection.execute("PRAGMA user_version=3")
         await self.connection.execute(
             "CREATE INDEX IF NOT EXISTS files_series ON files(series_key,season,episode)"
         )
@@ -117,6 +171,17 @@ class Database:
         record.setdefault("media_type", "movie")
         record.setdefault("season", None)
         record.setdefault("episode", None)
+        if "released" not in record:
+            released = None
+            raw_meta = record.get("metadata")
+            if isinstance(raw_meta, str):
+                try:
+                    meta = json.loads(raw_meta)
+                except (ValueError, TypeError):
+                    meta = {}
+                if isinstance(meta, dict) and isinstance(meta.get("released"), str):
+                    released = meta["released"].strip()[:10] or None
+            record["released"] = released
         record["series_key"] = (
             series_key(record["title"], record["year"], record["imdb_id"])
             if record["media_type"] == "series" else None
@@ -188,25 +253,112 @@ class Database:
             (key, json.dumps(value), time.time() + ttl),
         )
 
+    async def list_catalogs(self, enabled_only: bool = False) -> list[dict]:
+        sql = "SELECT * FROM catalogs"
+        if enabled_only:
+            sql += " WHERE enabled=1"
+        sql += " ORDER BY position ASC, media_type ASC, id ASC"
+        return await self.execute(sql)
+
+    async def get_catalog(self, media_type: str, catalog_id: str) -> dict | None:
+        rows = await self.execute(
+            "SELECT * FROM catalogs WHERE media_type=? AND id=?", (media_type, catalog_id)
+        )
+        return rows[0] if rows else None
+
+    async def upsert_catalog(self, data: dict):
+        await self.execute(
+            "INSERT INTO catalogs (media_type,id,name,keywords,chat_ids,sort_by,"
+            "use_imdb_id,enabled,position) VALUES (?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(media_type,id) DO UPDATE SET "
+            "name=excluded.name, keywords=excluded.keywords, chat_ids=excluded.chat_ids, "
+            "sort_by=excluded.sort_by, use_imdb_id=excluded.use_imdb_id, "
+            "enabled=excluded.enabled, position=excluded.position",
+            (
+                data["media_type"], data["id"], data["name"],
+                data.get("keywords", ""), data.get("chat_ids", ""),
+                data.get("sort_by", "posted_at"), int(bool(data.get("use_imdb_id", True))),
+                int(bool(data.get("enabled", True))), int(data.get("position", 0)),
+            ),
+        )
+
+    async def delete_catalog(self, media_type: str, catalog_id: str):
+        await self.execute(
+            "DELETE FROM catalogs WHERE media_type=? AND id=?", (media_type, catalog_id)
+        )
+
+    @staticmethod
+    def _like_pattern(term: str) -> str:
+        escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        return f"%{escaped}%"
+
     async def catalog(
-        self, allowed: list[int], search: str, skip: int, media_type: str = "movie"
+        self,
+        allowed: list[int],
+        search: str,
+        skip: int,
+        media_type: str = "movie",
+        keywords: str = "",
+        chat_ids: str = "",
+        sort_by: str = "posted_at",
+        dedupe_imdb: bool = False,
+        limit: int = 100,
     ) -> list[dict]:
-        if not allowed:
+        if chat_ids.strip():
+            wanted_chats = set()
+            for part in chat_ids.split(","):
+                part = part.strip()
+                if part and (part.lstrip("-").isdigit()):
+                    wanted_chats.add(int(part))
+            target_chats = [cid for cid in allowed if cid in wanted_chats]
+        else:
+            target_chats = list(allowed)
+        if not target_chats:
             return []
-        pattern = "%" + search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+        pattern = self._like_pattern(search)
+        params: list = [*target_chats, media_type, pattern, pattern]
         query = (
-            f"SELECT * FROM files WHERE chat_id IN ({','.join('?' for _ in allowed)}) "
+            f"SELECT * FROM files WHERE chat_id IN ({','.join('?' for _ in target_chats)}) "
             "AND media_type=? "
             "AND (title LIKE ? ESCAPE '\\' OR filename LIKE ? ESCAPE '\\') "
+        )
+        terms = [t.strip() for t in keywords.split(",") if t.strip()]
+        if terms:
+            clauses = []
+            for term in terms:
+                kw = self._like_pattern(term)
+                clauses.append(
+                    "(title LIKE ? ESCAPE '\\' OR filename LIKE ? ESCAPE '\\' "
+                    "OR caption LIKE ? ESCAPE '\\' OR quality LIKE ? ESCAPE '\\' "
+                    "OR metadata LIKE ? ESCAPE '\\')"
+                )
+                params.extend((kw, kw, kw, kw, kw))
+            query += "AND (" + " OR ".join(clauses) + ") "
+
+        order_clause = (
+            "COALESCE(NULLIF(released, ''), CASE WHEN year IS NOT NULL "
+            "THEN printf('%04d-00-00', year) ELSE '' END) DESC, "
+            "posted_at DESC, chat_id, message_id DESC"
+            if sort_by == "release_desc"
+            else "posted_at DESC, chat_id, message_id DESC"
         )
         if media_type == "series":
             query = (
                 "SELECT * FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY series_key "
-                "ORDER BY posted_at DESC,chat_id,message_id DESC) AS group_rank FROM ("
+                f"ORDER BY {order_clause}) AS group_rank FROM ("
                 + query + " AND season IS NOT NULL AND episode IS NOT NULL)) WHERE group_rank=1 "
             )
-        query += "ORDER BY posted_at DESC, chat_id, message_id DESC LIMIT 100 OFFSET ?"
-        return await self.execute(query, (*allowed, media_type, pattern, pattern, skip))
+        elif dedupe_imdb:
+            query = (
+                "SELECT * FROM (SELECT *, ROW_NUMBER() OVER ("
+                "PARTITION BY COALESCE(imdb_id, chat_id || ':' || message_id) "
+                f"ORDER BY {order_clause}) AS group_rank FROM ("
+                + query + ")) WHERE group_rank=1 "
+            )
+        query += f"ORDER BY {order_clause} LIMIT ? OFFSET ?"
+        params.extend((limit, skip))
+        return await self.execute(query, tuple(params))
 
     async def by_imdb(
         self, imdb_id: str, allowed: list[int], media_type: str = "movie",

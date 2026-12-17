@@ -12,6 +12,7 @@ from app.metadata import Metadata
 from app.streamer import router as video_router
 from app.stremio import router as stremio_router
 from app.telegram import Telegram
+from app.web import router as web_router
 
 
 def create_app(settings: Settings | None = None, telegram_factory=Telegram) -> FastAPI:
@@ -43,7 +44,8 @@ def create_app(settings: Settings | None = None, telegram_factory=Telegram) -> F
     app = FastAPI(title="Telegram Stremio", lifespan=lifespan, docs_url=None, redoc_url=None,
                   openapi_url=None)
     app.add_middleware(
-        CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "HEAD", "OPTIONS"],
+        CORSMiddleware, allow_origins=["*"],
+        allow_methods=["GET", "HEAD", "POST", "DELETE", "OPTIONS"],
         allow_headers=["Range", "If-Range", "Content-Type"],
         expose_headers=[
             "Accept-Ranges", "Content-Range", "Content-Length", "ETag", "Last-Modified"
@@ -51,6 +53,7 @@ def create_app(settings: Settings | None = None, telegram_factory=Telegram) -> F
     )
     app.include_router(stremio_router, prefix=settings.route_prefix)
     app.include_router(video_router, prefix=settings.route_prefix)
+    app.include_router(web_router, prefix=settings.route_prefix)
 
     @app.get(f"{settings.route_prefix}/health")
     async def health():

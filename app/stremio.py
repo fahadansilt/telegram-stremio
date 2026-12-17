@@ -28,10 +28,12 @@ def local_id(record: dict) -> str:
     return f"tg:{record['chat_id']}:{record['message_id']}"
 
 
-def meta_for(record: dict) -> dict:
+def meta_for(record: dict, use_imdb_id: bool = False) -> dict:
     meta = json.loads(record["metadata"])
     media_type = record.get("media_type", "movie")
-    meta.update({"id": local_id(record), "type": media_type})
+    imdb_id = record.get("imdb_id")
+    item_id = imdb_id if (use_imdb_id and imdb_id) else local_id(record)
+    meta.update({"id": item_id, "type": media_type})
     meta.pop("season", None)
     meta.pop("episode", None)
     meta.setdefault("name", record["title"])
@@ -39,12 +41,16 @@ def meta_for(record: dict) -> dict:
     if record["year"]:
         meta.setdefault("releaseInfo", str(record["year"]))
     # Never inherit Cinemeta's default IMDb video ID for our custom catalog items.
-    meta["behaviorHints"] = {"defaultVideoId": local_id(record)} if media_type == "movie" else {}
+    if use_imdb_id and imdb_id:
+        meta["behaviorHints"] = {}
+    else:
+        meta["behaviorHints"] = {"defaultVideoId": item_id} if media_type == "movie" else {}
     return meta
 
 
 @router.get("/manifest.json")
 async def manifest(request: Request):
+    catalogs = await request.app.state.db.list_catalogs(enabled_only=True)
     return {
         "id": "org.telegram.movies", "version": "1.1.0",
         "name": request.app.state.settings.addon_name,
@@ -57,9 +63,11 @@ async def manifest(request: Request):
              "idPrefixes": ["tg:", "tgseries:", "tt"]},
         ],
         "catalogs": [
-            {"type": media_type, "id": "telegram", "name": name,
-             "extra": [{"name": "search", "isRequired": False}, {"name": "skip"}]}
-            for media_type, name in (("movie", "Telegram Movies"), ("series", "Telegram Series"))
+            {
+                "type": cat["media_type"], "id": cat["id"], "name": cat["name"],
+                "extra": [{"name": "search", "isRequired": False}, {"name": "skip"}],
+            }
+            for cat in catalogs
         ],
     }
 
@@ -67,7 +75,10 @@ async def manifest(request: Request):
 @router.get("/catalog/{media_type}/{catalog_id}.json")
 @router.get("/catalog/{media_type}/{catalog_id}/{extra:path}.json")
 async def catalog(request: Request, media_type: str, catalog_id: str, extra: str = ""):
-    if media_type not in {"movie", "series"} or catalog_id != "telegram":
+    if media_type not in {"movie", "series"}:
+        return {"metas": []}
+    cat = await request.app.state.db.get_catalog(media_type, catalog_id)
+    if cat is None or not cat["enabled"]:
         return {"metas": []}
     # Parse the encoded path so escaped '&', '=', '+', '%' and '/' in titles
     # remain values rather than becoming separators after ASGI path decoding.
@@ -81,9 +92,17 @@ async def catalog(request: Request, media_type: str, catalog_id: str, extra: str
     except ValueError as exc:
         raise HTTPException(400, "skip must be a non-negative integer") from exc
     records = await request.app.state.db.catalog(
-        request.app.state.telegram.allowed_chats, params.get("search", ""), skip, media_type
+        request.app.state.telegram.allowed_chats,
+        params.get("search", ""),
+        skip,
+        media_type,
+        keywords=cat["keywords"],
+        chat_ids=cat["chat_ids"],
+        sort_by=cat["sort_by"],
+        dedupe_imdb=bool(cat["use_imdb_id"]),
     )
-    return {"metas": [meta_for(record) for record in records]}
+    use_imdb = bool(cat["use_imdb_id"])
+    return {"metas": [meta_for(record, use_imdb_id=use_imdb) for record in records]}
 
 
 async def lookup_local(request: Request, item_id: str, media_type: str = "movie"):

@@ -131,3 +131,83 @@ async def test_optional_secret_prefix_protects_addon_and_video(tmp_path):
             })
             assert response.status_code == 200
             assert response.headers["access-control-allow-origin"] == "*"
+
+
+async def test_language_and_ott_catalogs_sorted_by_release_and_use_imdb_ids(service):
+    await service.db.upsert(record(
+        message_id=101, filename="Old.Malayalam.Movie.2020.WEB-DL.mkv",
+        title="Old Malayalam", year=2020, imdb_id="tt1000001",
+        metadata='{"name":"Old Malayalam","released":"2020-05-01T00:00:00.000Z"}',
+        posted_at="2026-12-17T00:00:00+00:00",
+    ))
+    await service.db.upsert(record(
+        message_id=102, filename="New.Malayalam.Movie.2026.WEB-DL.mkv",
+        title="New Malayalam", year=2026, imdb_id="tt1000002",
+        metadata='{"name":"New Malayalam","released":"2026-11-10T00:00:00.000Z"}',
+        posted_at="2026-12-01T00:00:00+00:00",
+    ))
+    await service.db.upsert(record(
+        message_id=103, filename="New.Malayalam.Movie.2026.1080p.WEB-DL.mkv",
+        title="New Malayalam", year=2026, imdb_id="tt1000002",
+        metadata='{"name":"New Malayalam","released":"2026-11-10T00:00:00.000Z"}',
+        posted_at="2026-12-02T00:00:00+00:00",
+    ))
+    await service.db.upsert(record(
+        message_id=104, filename="Tamil.OTT.2026.AMZN.WEB-DL.mkv",
+        title="Tamil OTT", year=2026, imdb_id="tt1000003",
+        metadata='{"name":"Tamil OTT","released":"2026-12-05T00:00:00.000Z"}',
+        posted_at="2026-12-05T00:00:00+00:00",
+    ))
+
+    manifest = (await service.http.get("/manifest.json")).json()
+    ids = [(c["type"], c["id"]) for c in manifest["catalogs"]]
+    assert ("movie", "malayalam") in ids
+    assert ("movie", "tamil") in ids
+    assert ("movie", "latest-ott") in ids
+
+    mal = (await service.http.get("/catalog/movie/malayalam.json")).json()["metas"]
+    # Deduplicated by IMDb ID and sorted by IMDb release date DESC (2026 before 2020)
+    assert [m["id"] for m in mal] == ["tt1000002", "tt1000001"]
+    assert mal[0]["behaviorHints"] == {}
+
+    tam = (await service.http.get("/catalog/movie/tamil.json")).json()["metas"]
+    assert [m["id"] for m in tam] == ["tt1000003"]
+
+    ott = (await service.http.get("/catalog/movie/latest-ott.json")).json()["metas"]
+    assert [m["id"] for m in ott] == ["tt1000003", "tt1000002", "tt1000001"]
+
+
+async def test_web_ui_manages_catalogs_on_same_addon_url(service):
+    page = await service.http.get("/admin")
+    assert page.status_code == 200
+    assert "Telegram Stremio Catalogs" in page.text
+
+    res = await service.http.post("/api/catalogs", json={
+        "id": "hindi",
+        "name": "Hindi Movies",
+        "media_type": "movie",
+        "keywords": "hindi",
+        "chat_ids": "",
+        "sort_by": "release_desc",
+        "use_imdb_id": True,
+        "enabled": True,
+        "position": 5,
+    })
+    assert res.status_code == 200
+    assert res.json()["catalog"]["name"] == "Hindi Movies"
+
+    manifest = (await service.http.get("/manifest.json")).json()
+    assert any(c["id"] == "hindi" and c["name"] == "Hindi Movies" for c in manifest["catalogs"])
+
+    await service.db.upsert(record(
+        message_id=201, filename="Hindi.Movie.2026.mkv", title="Hindi Movie",
+        year=2026, imdb_id="tt2000001", metadata='{"name":"Hindi Movie"}',
+    ))
+    preview = await service.http.get("/api/catalogs/movie/hindi/preview")
+    assert preview.status_code == 200
+    assert [m["id"] for m in preview.json()["metas"]] == ["tt2000001"]
+
+    deleted = await service.http.delete("/api/catalogs/movie/hindi")
+    assert deleted.status_code == 200
+    manifest_after = (await service.http.get("/manifest.json")).json()
+    assert all(c["id"] != "hindi" for c in manifest_after["catalogs"])
