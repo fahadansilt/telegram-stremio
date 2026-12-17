@@ -239,7 +239,7 @@ async def test_mid_download_transient_error_recovers(service, monkeypatch, trans
     response = await service.http.get(PATH)
     assert response.status_code == 200
     assert response.content == data_at(0, CHUNK_SIZE * 2 + 137)
-    assert sleeps == [getattr(transient_exc, "seconds", 1)]
+    assert sleeps == [getattr(transient_exc, "seconds", 0.2)]
     assert service.telegram.client.reads == [0, CHUNK_SIZE, CHUNK_SIZE * 2]
     assert all(iterator.closed for iterator in service.telegram.client.iterators)
 

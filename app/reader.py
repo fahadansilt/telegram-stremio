@@ -16,6 +16,7 @@ from app.cache import ChunkCache
 log = logging.getLogger(__name__)
 CHUNK_SIZE = 512 * 1024
 PREFETCH_CHUNKS = 3
+MAX_CHUNK_TIMEOUT = 8.0
 MAX_FLOOD_SLEEP = 30
 MAX_TRANSIENT_RETRIES = 3
 _DONE = object()
@@ -185,7 +186,7 @@ async def _produce_document_chunks(
                                 await emit(data)
                                 break
                     try:
-                        chunk = await timed(anext(iterator), timeout)
+                        chunk = await timed(anext(iterator), min(timeout, MAX_CHUNK_TIMEOUT))
                     except StopAsyncIteration as exc:
                         raise OSError("Telegram document ended before the requested range") from exc
                     if not chunk:
@@ -247,7 +248,7 @@ async def _produce_document_chunks(
                     "Transient Telegram error (%s) at offset %s; retrying",
                     type(exc).__name__, position,
                 )
-                await asyncio.sleep(1)
+                await asyncio.sleep(0.2)
             finally:
                 await iterator.close()
         await queue.put(_DONE)
