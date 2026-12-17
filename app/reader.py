@@ -3,7 +3,9 @@
 import asyncio
 import hashlib
 import hmac
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import suppress
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from telethon import errors, functions, types
@@ -11,7 +13,12 @@ from telethon.client.downloads import _CdnRedirect
 
 from app.cache import ChunkCache
 
+log = logging.getLogger(__name__)
 CHUNK_SIZE = 512 * 1024
+PREFETCH_CHUNKS = 3
+MAX_FLOOD_SLEEP = 30
+MAX_TRANSIENT_RETRIES = 3
+_DONE = object()
 
 
 async def timed(awaitable, timeout: float):
@@ -116,6 +123,138 @@ def _cache_verified_cdn_block(
         chunk_offset += CHUNK_SIZE
 
 
+class _StreamError:
+    def __init__(self, exc: BaseException):
+        self.exc = exc
+
+
+async def _produce_document_chunks(
+    queue: asyncio.Queue,
+    client,
+    document,
+    refresh: Callable[[], Awaitable],
+    start: int,
+    end: int,
+    timeout: float,
+    cache: ChunkCache | None = None,
+) -> None:
+    position = start
+    recovery_attempts = 0
+    transient_attempts = 0
+    delivered_any = False
+
+    async def emit(data: bytes) -> None:
+        nonlocal delivered_any, transient_attempts
+        await queue.put(data)
+        delivered_any = True
+        transient_attempts = 0
+
+    try:
+        while position <= end:
+            while position <= end and cache is not None:
+                aligned_cached = position - position % CHUNK_SIZE
+                cached = cache.get(document.id, aligned_cached)
+                if cached is None:
+                    break
+                skip = position - aligned_cached
+                data = cached[skip:skip + end - position + 1]
+                if not data:
+                    break
+                position += len(data)
+                await emit(data)
+            if position > end:
+                break
+            aligned = position - position % CHUNK_SIZE
+            iterator = client.iter_download(
+                document, offset=aligned, request_size=CHUNK_SIZE,
+                chunk_size=CHUNK_SIZE, file_size=document.size,
+            )
+            # Telethon initializes this lazily. A timeout during sender creation must
+            # still be safe to close, without masking the original failure.
+            iterator._sender = None
+            try:
+                offset = aligned
+                while position <= end:
+                    if offset > aligned and cache is not None:
+                        cached = cache.get(document.id, offset)
+                        if cached is not None:
+                            skip = max(0, position - offset)
+                            data = cached[skip:skip + end - position + 1]
+                            if data:
+                                position += len(data)
+                                await emit(data)
+                                break
+                    try:
+                        chunk = await timed(anext(iterator), timeout)
+                    except StopAsyncIteration as exc:
+                        raise OSError("Telegram document ended before the requested range") from exc
+                    if not chunk:
+                        raise OSError("Telegram returned an empty chunk")
+                    raw = bytes(chunk)
+                    if cache is not None and offset % CHUNK_SIZE == 0:
+                        cache.put(document.id, offset, raw)
+                    skip = max(0, position - offset)
+                    data = raw[skip:skip + end - position + 1]
+                    offset += len(raw)
+                    if data:
+                        position += len(data)
+                        await emit(data)
+            except _CdnRedirect as exc:
+                cdn_reader = cdn_chunks(
+                    client, iterator._sender, exc.cdn_redirect, position, end, timeout,
+                    cache=cache, document_id=document.id, document_size=document.size,
+                )
+                try:
+                    async for chunk in cdn_reader:
+                        position += len(chunk)
+                        await emit(chunk)
+                except errors.RPCError as rpc_exc:
+                    # These CDN errors aren't named classes in Telethon's error table.
+                    if rpc_exc.message not in {"FILE_TOKEN_INVALID", "REQUEST_TOKEN_INVALID"}:
+                        raise
+                    recovery_attempts += 1
+                    if recovery_attempts > 3:
+                        raise
+                    # Re-enter getFile at the current offset to obtain a new redirect/token.
+                finally:
+                    await cdn_reader.aclose()
+            except (errors.FileReferenceExpiredError, errors.FilerefUpgradeNeededError):
+                recovery_attempts += 1
+                if recovery_attempts > 3:
+                    raise
+                fresh = await refresh()
+                if fresh.document.id != document.id or fresh.document.size != document.size:
+                    raise OSError("Telegram document changed during playback") from None
+                document = fresh.document
+            except errors.FloodWaitError as exc:
+                if not delivered_any or exc.seconds > MAX_FLOOD_SLEEP:
+                    raise
+                transient_attempts += 1
+                if transient_attempts > MAX_TRANSIENT_RETRIES:
+                    raise
+                log.warning(
+                    "Telegram rate limited download for %ss at offset %s; pausing before retry",
+                    exc.seconds, position,
+                )
+                await asyncio.sleep(exc.seconds)
+            except (TimeoutError, errors.TimedOutError, ConnectionError) as exc:
+                if not delivered_any:
+                    raise
+                transient_attempts += 1
+                if transient_attempts > MAX_TRANSIENT_RETRIES:
+                    raise
+                log.warning(
+                    "Transient Telegram error (%s) at offset %s; retrying",
+                    type(exc).__name__, position,
+                )
+                await asyncio.sleep(1)
+            finally:
+                await iterator.close()
+        await queue.put(_DONE)
+    except Exception as exc:
+        await queue.put(_StreamError(exc))
+
+
 async def read_document(
     client,
     document,
@@ -125,83 +264,21 @@ async def read_document(
     timeout: float,
     cache: ChunkCache | None = None,
 ) -> AsyncIterator[bytes]:
-    position = start
-    recovery_attempts = 0
-    while position <= end:
-        while position <= end and cache is not None:
-            aligned_cached = position - position % CHUNK_SIZE
-            cached = cache.get(document.id, aligned_cached)
-            if cached is None:
+    queue: asyncio.Queue = asyncio.Queue(maxsize=PREFETCH_CHUNKS)
+    producer = asyncio.create_task(
+        _produce_document_chunks(queue, client, document, refresh, start, end, timeout, cache),
+        name="telegram-chunk-prefetch",
+    )
+    try:
+        while True:
+            item = await queue.get()
+            if item is _DONE:
                 break
-            skip = position - aligned_cached
-            data = cached[skip:skip + end - position + 1]
-            if not data:
-                break
-            position += len(data)
-            yield data
-        if position > end:
-            break
-        aligned = position - position % CHUNK_SIZE
-        iterator = client.iter_download(
-            document, offset=aligned, request_size=CHUNK_SIZE,
-            chunk_size=CHUNK_SIZE, file_size=document.size,
-        )
-        # Telethon initializes this lazily. A timeout during sender creation must
-        # still be safe to close, without masking the original failure.
-        iterator._sender = None
-        try:
-            offset = aligned
-            while position <= end:
-                if offset > aligned and cache is not None:
-                    cached = cache.get(document.id, offset)
-                    if cached is not None:
-                        skip = max(0, position - offset)
-                        data = cached[skip:skip + end - position + 1]
-                        if data:
-                            position += len(data)
-                            yield data
-                            break
-                try:
-                    chunk = await timed(anext(iterator), timeout)
-                except StopAsyncIteration as exc:
-                    raise OSError("Telegram document ended before the requested range") from exc
-                if not chunk:
-                    raise OSError("Telegram returned an empty chunk")
-                raw = bytes(chunk)
-                if cache is not None and offset % CHUNK_SIZE == 0:
-                    cache.put(document.id, offset, raw)
-                skip = max(0, position - offset)
-                data = raw[skip:skip + end - position + 1]
-                offset += len(raw)
-                if data:
-                    position += len(data)
-                    yield data
-        except _CdnRedirect as exc:
-            cdn_reader = cdn_chunks(
-                client, iterator._sender, exc.cdn_redirect, position, end, timeout,
-                cache=cache, document_id=document.id, document_size=document.size,
-            )
-            try:
-                async for chunk in cdn_reader:
-                    position += len(chunk)
-                    yield chunk
-            except errors.RPCError as rpc_exc:
-                # These CDN errors aren't named classes in Telethon's error table.
-                if rpc_exc.message not in {"FILE_TOKEN_INVALID", "REQUEST_TOKEN_INVALID"}:
-                    raise
-                recovery_attempts += 1
-                if recovery_attempts > 3:
-                    raise
-                # Re-enter getFile at the current offset to obtain a new redirect/token.
-            finally:
-                await cdn_reader.aclose()
-        except (errors.FileReferenceExpiredError, errors.FilerefUpgradeNeededError):
-            recovery_attempts += 1
-            if recovery_attempts > 3:
-                raise
-            fresh = await refresh()
-            if fresh.document.id != document.id or fresh.document.size != document.size:
-                raise OSError("Telegram document changed during playback") from None
-            document = fresh.document
-        finally:
-            await iterator.close()
+            if isinstance(item, _StreamError):
+                raise item.exc
+            yield item
+    finally:
+        if not producer.done():
+            producer.cancel()
+        with suppress(asyncio.CancelledError):
+            await producer

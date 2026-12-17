@@ -197,3 +197,62 @@ async def test_client_disconnect_closes_reader_with_anyio_cancellation(service):
     await response({"type": "http", "asgi": {"spec_version": "2.0"}}, receive, send)
     assert semaphore._value == 1
     assert service.telegram.client.iterators[0].closed
+
+
+@pytest.mark.parametrize("transient_exc", [
+    errors.FloodWaitError(None, capture=2),
+    TimeoutError("chunk stalled"),
+])
+async def test_mid_download_transient_error_recovers(service, monkeypatch, transient_exc):
+    sleeps = []
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+
+    monkeypatch.setattr("app.reader.asyncio.sleep", fake_sleep)
+    original_iter_download = service.telegram.client.iter_download
+    failed_once = False
+
+    def iter_download_with_mid_failure(document, **kwargs):
+        iterator = original_iter_download(document, **kwargs)
+
+        class FlakyIterator:
+            def __init__(self, inner):
+                self._inner = inner
+
+            def __getattr__(self, name):
+                return getattr(self._inner, name)
+
+            async def __anext__(self):
+                nonlocal failed_once
+                if not failed_once and self._inner.offset == CHUNK_SIZE:
+                    failed_once = True
+                    raise transient_exc
+                return await self._inner.__anext__()
+
+            async def close(self):
+                await self._inner.close()
+
+        return FlakyIterator(iterator)
+
+    service.telegram.client.iter_download = iter_download_with_mid_failure
+    response = await service.http.get(PATH)
+    assert response.status_code == 200
+    assert response.content == data_at(0, CHUNK_SIZE * 2 + 137)
+    assert sleeps == [getattr(transient_exc, "seconds", 1)]
+    assert service.telegram.client.reads == [0, CHUNK_SIZE, CHUNK_SIZE * 2]
+    assert all(iterator.closed for iterator in service.telegram.client.iterators)
+
+
+async def test_reader_prefetches_ahead_of_consumer(service):
+    message = await service.telegram.get_message(-1001234567890, 456)
+    reader = read_document(
+        service.telegram.client, message.document, None, 0, CHUNK_SIZE * 2 + 136, 10
+    )
+    first = await anext(reader)
+    assert first == data_at(0, CHUNK_SIZE)
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert len(service.telegram.client.reads) >= 2
+    await reader.aclose()
+    assert all(iterator.closed for iterator in service.telegram.client.iterators)
