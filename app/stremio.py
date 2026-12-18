@@ -87,9 +87,12 @@ async def catalog(request: Request, media_type: str, catalog_id: str, extra: str
         return {"metas": []}
     # Parse the encoded path so escaped '&', '=', '+', '%' and '/' in titles
     # remain values rather than becoming separators after ASGI path decoding.
+    # Also accept standard query-string ?skip=... / ?search=... used by some clients.
     raw_path = request.scope.get("raw_path", b"").decode("ascii")
     raw_extra = raw_path.rsplit("/", 1)[-1][:-5] if extra else ""
-    params = dict(parse_qsl(raw_extra, keep_blank_values=True))
+    params = dict(request.query_params)
+    if raw_extra:
+        params.update(dict(parse_qsl(raw_extra, keep_blank_values=True)))
     try:
         skip = int(params.get("skip", "0"))
         if skip < 0:

@@ -92,6 +92,7 @@ async def test_encoded_catalog_search(service, title):
 
 async def test_pagination_and_literal_search_wildcards(service):
     assert (await service.http.get("/catalog/movie/telegram/skip=100.json")).json() == {"metas": []}
+    assert (await service.http.get("/catalog/movie/telegram.json?skip=100")).json() == {"metas": []}
     assert (await service.http.get("/catalog/movie/telegram/skip=-1.json")).status_code == 400
     response = await service.http.get("/catalog/movie/telegram/search=%25.json")
     assert response.json() == {"metas": []}
