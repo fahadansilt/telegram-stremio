@@ -71,6 +71,7 @@ async def manifest(request: Request):
                     {"name": "search", "isRequired": False},
                     {"name": "skip", "isRequired": False},
                 ],
+                "extraSupported": ["search", "skip"],
             }
             for cat in catalogs
         ],
@@ -110,7 +111,10 @@ async def catalog(request: Request, media_type: str, catalog_id: str, extra: str
         dedupe_imdb=bool(cat["use_imdb_id"]),
     )
     use_imdb = bool(cat["use_imdb_id"])
-    return {"metas": [meta_for(record, use_imdb_id=use_imdb) for record in records]}
+    result = {"metas": [meta_for(record, use_imdb_id=use_imdb) for record in records]}
+    if len(records) == 100:
+        result["hasMore"] = True
+    return result
 
 
 async def lookup_local(request: Request, item_id: str, media_type: str = "movie"):
