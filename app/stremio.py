@@ -36,10 +36,12 @@ def meta_for(record: dict, use_imdb_id: bool = False) -> dict:
     meta.update({"id": item_id, "type": media_type})
     meta.pop("season", None)
     meta.pop("episode", None)
-    meta.setdefault("name", record["title"])
-    meta.setdefault("description", record["caption"] or record["filename"])
-    if record["year"]:
-        meta.setdefault("releaseInfo", str(record["year"]))
+    if not meta.get("name"):
+        meta["name"] = record["title"]
+    if not meta.get("description"):
+        meta["description"] = record["caption"] or record["filename"]
+    if not meta.get("releaseInfo") and record["year"]:
+        meta["releaseInfo"] = str(record["year"])
     # Never inherit Cinemeta's default IMDb video ID for our custom catalog items.
     if use_imdb_id and imdb_id:
         meta["behaviorHints"] = {}
@@ -65,7 +67,10 @@ async def manifest(request: Request):
         "catalogs": [
             {
                 "type": cat["media_type"], "id": cat["id"], "name": cat["name"],
-                "extra": [{"name": "search", "isRequired": False}, {"name": "skip"}],
+                "extra": [
+                    {"name": "search", "isRequired": False},
+                    {"name": "skip", "isRequired": False},
+                ],
             }
             for cat in catalogs
         ],

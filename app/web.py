@@ -22,6 +22,11 @@ class CatalogPayload(BaseModel):
     position: int = 0
 
 
+class ReorderItem(BaseModel):
+    media_type: str
+    id: str
+
+
 ADMIN_HTML = """<!doctype html>
 <html lang="en">
 <head>
@@ -127,6 +132,13 @@ ADMIN_HTML = """<!doctype html>
   .badge.ok { background: rgba(63,185,80,0.16); color: var(--ok); }
   .badge.off { background: rgba(229,83,83,0.16); color: #ff8080; }
   .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  .drag-handle {
+    cursor: grab; color: var(--muted); user-select: none;
+    font-size: 1.05rem; padding: 2px 6px; display: inline-block;
+  }
+  .drag-handle:active { cursor: grabbing; }
+  tr.dragging { opacity: 0.45; }
+  tr.drag-over { outline: 2px dashed var(--accent); outline-offset: -2px; }
   .kw {
     max-width: 220px; overflow: hidden; text-overflow: ellipsis;
     white-space: nowrap; color: var(--muted);
@@ -276,12 +288,13 @@ ADMIN_HTML = """<!doctype html>
   <div class="card">
     <div class="card-head">
       <h3>Configured Catalogs</h3>
+      <span class="sub">Drag rows (or use ↑/↓) to reorder</span>
     </div>
     <div class="table-wrap">
       <table>
         <thead>
           <tr>
-            <th>Pos</th><th>Name</th><th>ID / Type</th><th>Keywords</th>
+            <th>Order</th><th>Name</th><th>ID / Type</th><th>Keywords</th>
             <th>Sort</th><th>IMDb</th><th>Status</th><th>Actions</th>
           </tr>
         </thead>
@@ -326,8 +339,31 @@ async function load() {
     "Allowed chat IDs: " + (state.allowed_chats.length ? state.allowed_chats.join(", ") : "none");
   const tbody = document.getElementById("catRows");
   tbody.innerHTML = "";
-  for (const c of state.catalogs) {
+  let dragIdx = null;
+  state.catalogs.forEach((c, idx) => {
     const tr = document.createElement("tr");
+    tr.draggable = true;
+    tr.dataset.idx = String(idx);
+    tr.addEventListener("dragstart", e => {
+      dragIdx = idx;
+      tr.classList.add("dragging");
+      e.dataTransfer.effectAllowed = "move";
+    });
+    tr.addEventListener("dragend", () => {
+      dragIdx = null;
+      tbody.querySelectorAll("tr").forEach(r => r.classList.remove("dragging", "drag-over"));
+    });
+    tr.addEventListener("dragover", e => {
+      e.preventDefault();
+      if (dragIdx !== null && dragIdx !== idx) tr.classList.add("drag-over");
+    });
+    tr.addEventListener("dragleave", () => tr.classList.remove("drag-over"));
+    tr.addEventListener("drop", async e => {
+      e.preventDefault();
+      tr.classList.remove("drag-over");
+      if (dragIdx === null || dragIdx === idx) return;
+      await moveCatalog(dragIdx, idx);
+    });
     const imdbBadge = c.use_imdb_id
       ? '<span class="badge ok">tt...</span>'
       : '<span class="badge">tg:...</span>';
@@ -336,7 +372,13 @@ async function load() {
       : '<span class="badge off">Off</span>';
     const args = `${JSON.stringify(c.media_type)}, ${JSON.stringify(c.id)}`;
     tr.innerHTML = `
-      <td data-label="Pos">${c.position}</td>
+      <td data-label="Order">
+        <span class="drag-handle" title="Drag to reorder">⋮⋮</span>
+        <button type="button" class="sec sm" onclick="moveCatalog(${idx}, ${idx - 1})"
+          ${idx === 0 ? "disabled" : ""}>↑</button>
+        <button type="button" class="sec sm" onclick="moveCatalog(${idx}, ${idx + 1})"
+          ${idx === state.catalogs.length - 1 ? "disabled" : ""}>↓</button>
+      </td>
       <td data-label="Name"><b>${esc(c.name)}</b></td>
       <td data-label="ID / Type">
         <code>${esc(c.id)}</code> <span class="badge">${esc(c.media_type)}</span>
@@ -357,6 +399,21 @@ async function load() {
         <button type="button" class="del sm" onclick='delCat(${args})'>Delete</button>
       </td>`;
     tbody.appendChild(tr);
+  });
+}
+
+async function moveCatalog(fromIdx, toIdx) {
+  if (toIdx < 0 || toIdx >= state.catalogs.length || fromIdx === toIdx) return;
+  const list = [...state.catalogs];
+  const [moved] = list.splice(fromIdx, 1);
+  list.splice(toIdx, 0, moved);
+  const items = list.map(c => ({ media_type: c.media_type, id: c.id }));
+  const res = await fetch(base + "/api/catalogs/reorder", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(items),
+  });
+  if (res.ok) {
+    notify("Order updated!");
+    await load();
   }
 }
 
@@ -509,6 +566,12 @@ async def api_save_catalog(request: Request, payload: CatalogPayload):
     await request.app.state.db.upsert_catalog(payload.model_dump())
     saved = await request.app.state.db.get_catalog(payload.media_type, payload.id)
     return {"ok": True, "catalog": saved}
+
+
+@router.post("/api/catalogs/reorder")
+async def api_reorder_catalogs(request: Request, items: list[ReorderItem]):
+    await request.app.state.db.reorder_catalogs([(item.media_type, item.id) for item in items])
+    return {"ok": True}
 
 
 @router.delete("/api/catalogs/{media_type}/{catalog_id}")

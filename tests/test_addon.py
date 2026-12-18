@@ -161,9 +161,14 @@ async def test_language_and_ott_catalogs_sorted_by_release_and_use_imdb_ids(serv
 
     manifest = (await service.http.get("/manifest.json")).json()
     ids = [(c["type"], c["id"]) for c in manifest["catalogs"]]
+    assert ("movie", "trending") in ids
+    assert ("series", "trending") in ids
     assert ("movie", "malayalam") in ids
     assert ("movie", "tamil") in ids
     assert ("movie", "latest-ott") in ids
+
+    trending = (await service.http.get("/catalog/movie/trending.json")).json()["metas"]
+    assert [m["id"] for m in trending[:3]] == ["tt1000003", "tt1000002", "tt1000001"]
 
     mal = (await service.http.get("/catalog/movie/malayalam.json")).json()["metas"]
     # Deduplicated by IMDb ID and sorted by IMDb release date DESC (2026 before 2020)
@@ -211,3 +216,12 @@ async def test_web_ui_manages_catalogs_on_same_addon_url(service):
     assert deleted.status_code == 200
     manifest_after = (await service.http.get("/manifest.json")).json()
     assert all(c["id"] != "hindi" for c in manifest_after["catalogs"])
+
+    reorder = await service.http.post("/api/catalogs/reorder", json=[
+        {"media_type": "movie", "id": "latest-ott"},
+        {"media_type": "movie", "id": "trending"},
+    ])
+    assert reorder.status_code == 200
+    reordered = (await service.http.get("/manifest.json")).json()["catalogs"]
+    pos = {(c["type"], c["id"]): idx for idx, c in enumerate(reordered)}
+    assert pos[("movie", "latest-ott")] < pos[("movie", "trending")]

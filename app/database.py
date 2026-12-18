@@ -152,6 +152,17 @@ class Database:
                         defaults,
                     )
             await self.connection.execute("PRAGMA user_version=3")
+        if version < 4:
+            trending = [
+                ("movie", "trending", "Trending Movies", "", "", "release_desc", 1, 1, 2),
+                ("series", "trending", "Trending Series", "", "", "release_desc", 1, 1, 3),
+            ]
+            await self.connection.executemany(
+                "INSERT OR IGNORE INTO catalogs (media_type,id,name,keywords,chat_ids,sort_by,"
+                "use_imdb_id,enabled,position) VALUES (?,?,?,?,?,?,?,?,?)",
+                trending,
+            )
+            await self.connection.execute("PRAGMA user_version=4")
         await self.connection.execute(
             "CREATE INDEX IF NOT EXISTS files_series ON files(series_key,season,episode)"
         )
@@ -286,6 +297,15 @@ class Database:
         await self.execute(
             "DELETE FROM catalogs WHERE media_type=? AND id=?", (media_type, catalog_id)
         )
+
+    async def reorder_catalogs(self, items: list[tuple[str, str]]):
+        async with self.lock:
+            for pos, (media_type, catalog_id) in enumerate(items):
+                await self.connection.execute(
+                    "UPDATE catalogs SET position=? WHERE media_type=? AND id=?",
+                    (pos, media_type, catalog_id),
+                )
+            await self.connection.commit()
 
     @staticmethod
     def _like_pattern(term: str) -> str:
