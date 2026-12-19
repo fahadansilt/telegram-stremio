@@ -33,273 +33,246 @@ ADMIN_HTML = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Telegram Stremio Catalogs — OTT Studio</title>
+<title>Telegram Stremio Catalogs</title>
 <style>
   :root {
     color-scheme: dark;
-    --bg: #07090f; --bg-elev: #0e1320; --card: rgba(18, 24, 38, 0.86);
-    --card-solid: #121826; --card-2: #0b0f19; --border: rgba(255, 255, 255, 0.08);
-    --border-hi: rgba(99, 132, 255, 0.45);
-    --text: #f3f6fc; --muted: #8e9bb0; --accent: #6384ff; --accent-2: #a855f7;
-    --crimson: #e50914; --danger: #ff5c6c; --ok: #2ee58a; --gold: #f5c518;
+    --bg: #0a0a0a; --surface: #121212; --surface-2: #191919; --border: #262626;
+    --border-strong: #3a3a3a; --text: #f5f5f5; --muted: #8e8e93;
+    --accent: #e50914; --ok: #22c55e; --danger: #ef4444;
   }
   * { box-sizing: border-box; }
   body {
-    margin: 0; color: var(--text); min-height: 100vh; line-height: 1.45;
-    font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-    background:
-      radial-gradient(900px 420px at 10% -10%, rgba(99, 132, 255, 0.16), transparent 60%),
-      radial-gradient(700px 380px at 90% -5%, rgba(229, 9, 20, 0.12), transparent 60%),
-      var(--bg);
+    margin: 0; background: var(--bg); color: var(--text); min-height: 100vh;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    line-height: 1.45; -webkit-font-smoothing: antialiased;
   }
   .topbar {
     position: sticky; top: 0; z-index: 40;
-    backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
-    background: rgba(7, 9, 15, 0.78); border-bottom: 1px solid var(--border);
+    background: rgba(10, 10, 10, 0.92); border-bottom: 1px solid var(--border);
   }
   .topbar-in {
-    max-width: 1180px; margin: 0 auto; padding: 12px 16px;
+    max-width: 1200px; margin: 0 auto; padding: 12px 20px;
     display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
   }
-  .brand { display: flex; align-items: center; gap: 12px; }
-  .logo {
-    width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center;
-    background: linear-gradient(135deg, var(--crimson), var(--accent));
-    box-shadow: 0 6px 20px rgba(229, 9, 20, 0.35); font-size: 1rem; color: #fff;
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .mark {
+    width: 28px; height: 28px; border-radius: 6px; background: var(--accent);
+    display: grid; place-items: center; font-weight: 800; font-size: 0.78rem; color: #fff;
   }
-  .brand h1 { margin: 0; font-size: clamp(1.05rem, 2vw, 1.25rem); letter-spacing: -0.02em; }
-  .brand .tag { font-size: 0.76rem; color: var(--muted); }
-  .top-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .brand h1 { margin: 0; font-size: 1rem; font-weight: 600; letter-spacing: -0.01em; }
+  .top-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .status-dot {
-    display: inline-flex; align-items: center; gap: 7px; padding: 6px 11px;
-    border-radius: 999px; background: rgba(255,255,255,0.04); border: 1px solid var(--border);
+    display: inline-flex; align-items: center; gap: 7px; padding: 5px 10px;
+    border-radius: 6px; background: var(--surface); border: 1px solid var(--border);
     font-size: 0.78rem; color: var(--muted);
   }
-  .dot {
-    width: 8px; height: 8px; border-radius: 50%; background: var(--ok);
-    box-shadow: 0 0 10px var(--ok);
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+  .dot.off { background: var(--danger); }
+
+  .wrap { max-width: 1200px; margin: 0 auto; padding: 24px 20px 64px; }
+  .stats-bar {
+    display: grid; grid-template-columns: repeat(4, 1fr);
+    background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+    margin-bottom: 20px; overflow: hidden;
   }
-  .dot.off { background: var(--danger); box-shadow: 0 0 10px var(--danger); }
-  .wrap { max-width: 1180px; margin: 0 auto; padding: 20px 16px 72px; }
-  .kpi-grid {
-    display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 18px;
+  .stat { padding: 14px 16px; border-right: 1px solid var(--border); }
+  .stat:last-child { border-right: 0; }
+  .stat-lbl { font-size: 0.74rem; color: var(--muted); margin-bottom: 4px; }
+  .stat-val { font-size: 1.35rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  .section {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+    padding: 18px; margin-bottom: 20px;
   }
-  .kpi {
-    background: var(--card); border: 1px solid var(--border); border-radius: 14px;
-    padding: 14px 16px; backdrop-filter: blur(12px);
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
-  }
-  .kpi-lbl {
-    font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.06em;
-    color: var(--muted); margin-bottom: 6px;
-  }
-  .kpi-val { font-size: 1.45rem; font-weight: 700; letter-spacing: -0.02em; }
-  .kpi-sub { font-size: 0.76rem; color: var(--muted); margin-top: 2px; }
-  .card {
-    background: var(--card); border: 1px solid var(--border); border-radius: 16px;
-    padding: 18px; margin-bottom: 18px; backdrop-filter: blur(14px);
-    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.34);
-  }
-  .card-head {
+  .section-head {
     display: flex; justify-content: space-between; align-items: center;
     gap: 10px; flex-wrap: wrap; margin-bottom: 14px;
   }
-  .card-head h2, .card-head h3 { margin: 0; font-size: 1.05rem; letter-spacing: -0.01em; }
-  .sub { color: var(--muted); font-size: 0.86rem; margin: 0; }
-  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .section-head h2, .section-head h3 {
+    margin: 0; font-size: 0.96rem; font-weight: 600; letter-spacing: -0.01em;
+  }
+  .sub { color: var(--muted); font-size: 0.84rem; margin: 0; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
   .url-box {
-    flex: 1; min-width: 220px; padding: 10px 13px; border-radius: 10px;
-    border: 1px solid var(--border); background: rgba(7, 9, 15, 0.72); color: #dbeafe;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.84rem;
+    flex: 1; min-width: 220px; padding: 9px 12px; border-radius: 6px;
+    border: 1px solid var(--border); background: var(--bg); color: var(--text);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.83rem;
   }
   button, a.btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-    background: linear-gradient(135deg, var(--accent), #4f6ef7); color: #fff;
-    border: 0; border-radius: 10px; padding: 9px 15px; min-height: 40px;
-    font-weight: 600; cursor: pointer; font-size: 0.86rem; text-decoration: none;
-    transition: transform 0.08s, filter 0.15s, box-shadow 0.15s;
-    box-shadow: 0 4px 14px rgba(99, 132, 255, 0.28);
+    background: var(--text); color: #0a0a0a; border: 1px solid var(--text);
+    border-radius: 6px; padding: 8px 14px; min-height: 36px; font-weight: 600;
+    cursor: pointer; font-size: 0.84rem; text-decoration: none;
+    transition: background 0.12s, border-color 0.12s;
   }
-  button:hover, a.btn:hover { filter: brightness(1.1); }
-  button:active { transform: translateY(1px); }
-  button:disabled { opacity: 0.4; cursor: not-allowed; box-shadow: none; }
+  button:hover, a.btn:hover { background: #e2e2e2; border-color: #e2e2e2; }
+  button:disabled { opacity: 0.35; cursor: not-allowed; }
   button.sec, a.btn.sec {
-    background: rgba(255, 255, 255, 0.06); color: var(--text);
-    border: 1px solid var(--border); box-shadow: none;
+    background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
   }
-  button.sec:hover, a.btn.sec:hover { background: rgba(255, 255, 255, 0.11); }
+  button.sec:hover, a.btn.sec:hover { background: #222222; border-color: var(--border-strong); }
   button.del {
-    background: rgba(255, 92, 108, 0.12); color: #ff8a96; box-shadow: none;
-    border: 1px solid rgba(255, 92, 108, 0.28);
+    background: transparent; color: #f87171; border: 1px solid #3f1d1d;
   }
-  button.del:hover { background: rgba(255, 92, 108, 0.24); }
+  button.del:hover { background: #2a1212; border-color: #7f1d1d; }
   button.chip {
-    border-radius: 999px; padding: 6px 13px; min-height: 32px; font-size: 0.79rem;
-    background: rgba(99, 132, 255, 0.12); color: #c7d2fe; box-shadow: none;
-    border: 1px solid rgba(99, 132, 255, 0.28);
+    background: transparent; color: var(--muted); border: 1px solid var(--border);
+    padding: 5px 11px; min-height: 30px; font-size: 0.78rem; font-weight: 500;
   }
-  button.chip:hover { background: rgba(99, 132, 255, 0.24); }
-  button.sm { padding: 6px 10px; min-height: 32px; font-size: 0.79rem; border-radius: 8px; }
+  button.chip:hover { color: var(--text); border-color: var(--border-strong); }
+  button.sm { padding: 5px 10px; min-height: 30px; font-size: 0.78rem; }
+
   label {
     display: block; font-size: 0.78rem; color: var(--muted);
-    margin-bottom: 6px; font-weight: 500;
+    margin-bottom: 5px; font-weight: 500;
   }
   input[type=text], input[type=number], select {
-    width: 100%; padding: 10px 12px; min-height: 42px; border-radius: 10px;
-    border: 1px solid var(--border); background: var(--card-2); color: var(--text);
-    font-size: 0.92rem; outline: none; transition: border-color 0.15s, box-shadow 0.15s;
+    width: 100%; padding: 8px 10px; min-height: 38px; border-radius: 6px;
+    border: 1px solid var(--border); background: var(--bg); color: var(--text);
+    font-size: 0.9rem; outline: none; transition: border-color 0.12s;
   }
   input[type=text]:focus, input[type=number]:focus, select:focus {
-    border-color: var(--border-hi); box-shadow: 0 0 0 3px rgba(99, 132, 255, 0.14);
+    border-color: var(--border-strong);
   }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); gap: 12px; }
-  .presets { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
-  .presets span { font-size: 0.78rem; color: var(--muted); }
-  .checks { display: flex; gap: 20px; flex-wrap: wrap; margin: 16px 0; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+  .presets { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+  .presets span { font-size: 0.78rem; color: var(--muted); margin-right: 4px; }
+  .checks { display: flex; gap: 20px; flex-wrap: wrap; margin: 14px 0; }
   .switch-lbl {
-    display: inline-flex; align-items: center; gap: 10px; color: var(--text);
-    margin: 0; cursor: pointer; font-size: 0.87rem;
+    display: inline-flex; align-items: center; gap: 9px; color: var(--text);
+    margin: 0; cursor: pointer; font-size: 0.85rem;
   }
   .switch-lbl input {
-    appearance: none; -webkit-appearance: none; width: 40px; height: 22px;
-    background: #242c3f; border-radius: 999px; position: relative; cursor: pointer;
-    border: 1px solid var(--border); transition: background 0.2s; flex-shrink: 0;
+    appearance: none; -webkit-appearance: none; width: 36px; height: 20px;
+    background: #2a2a2a; border-radius: 999px; position: relative; cursor: pointer;
+    border: 1px solid var(--border-strong); transition: background 0.15s; flex-shrink: 0;
   }
   .switch-lbl input::after {
-    content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
-    border-radius: 50%; background: #cbd5e1; transition: transform 0.2s, background 0.2s;
+    content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px;
+    border-radius: 50%; background: #a1a1aa; transition: transform 0.15s, background 0.15s;
   }
   .switch-lbl input:checked { background: var(--accent); border-color: var(--accent); }
-  .switch-lbl input:checked::after { transform: translateX(18px); background: #fff; }
+  .switch-lbl input:checked::after { transform: translateX(16px); background: #fff; }
+
   .table-wrap { width: 100%; overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; font-size: 0.87rem; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
   th, td {
-    text-align: left; padding: 12px 9px; border-bottom: 1px solid var(--border);
+    text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border);
     vertical-align: middle;
   }
   th {
-    color: var(--muted); font-weight: 600; font-size: 0.74rem;
-    text-transform: uppercase; letter-spacing: 0.06em;
+    color: var(--muted); font-weight: 500; font-size: 0.75rem;
+    text-transform: uppercase; letter-spacing: 0.04em;
   }
-  tbody tr { transition: background 0.15s; }
-  tbody tr:hover { background: rgba(255, 255, 255, 0.025); }
+  tbody tr:hover { background: rgba(255, 255, 255, 0.02); }
   .badge {
-    display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px;
-    border-radius: 999px; font-size: 0.73rem; font-weight: 600;
-    background: rgba(255, 255, 255, 0.07); color: #cbd5e1;
+    display: inline-block; padding: 2px 7px; border-radius: 4px;
+    font-size: 0.73rem; font-weight: 500; background: var(--surface-2);
+    border: 1px solid var(--border); color: var(--muted);
   }
-  .badge.ok { background: rgba(46, 229, 138, 0.14); color: var(--ok); }
-  .badge.off { background: rgba(255, 92, 108, 0.14); color: #ff8a96; }
-  .badge.ott { background: rgba(99, 132, 255, 0.16); color: #a5b4fc; }
-  .badge.imdb { background: rgba(245, 197, 24, 0.14); color: var(--gold); }
+  .badge.ok { color: #4ade80; border-color: #14532d; background: #052e16; }
+  .badge.off { color: #f87171; border-color: #450a0a; background: #1f0909; }
+  .badge.imdb { color: #facc15; border-color: #422006; background: #1a1203; }
   .actions { display: flex; gap: 6px; flex-wrap: wrap; }
   .drag-handle {
     cursor: grab; color: var(--muted); user-select: none;
-    font-size: 1.05rem; padding: 2px 6px; display: inline-block;
+    font-size: 1rem; padding: 2px 5px; display: inline-block;
   }
   .drag-handle:active { cursor: grabbing; }
-  tr.dragging { opacity: 0.45; }
-  tr.drag-over { outline: 2px dashed var(--accent); outline-offset: -2px; }
+  tr.dragging { opacity: 0.4; }
+  tr.drag-over { outline: 1px dashed var(--text); outline-offset: -2px; }
   .kw {
-    max-width: 200px; overflow: hidden; text-overflow: ellipsis;
+    max-width: 190px; overflow: hidden; text-overflow: ellipsis;
     white-space: nowrap; color: var(--muted);
   }
+
   .shelf-tabs {
-    display: flex; gap: 8px; overflow-x: auto;
-    padding-bottom: 6px; margin-bottom: 12px;
+    display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px;
+    margin-bottom: 14px; border-bottom: 1px solid var(--border);
   }
   .shelf-tab {
-    white-space: nowrap; border-radius: 999px; padding: 7px 14px; min-height: 34px;
-    font-size: 0.8rem; background: rgba(255,255,255,0.05); color: var(--muted);
-    border: 1px solid var(--border); box-shadow: none;
+    white-space: nowrap; border-radius: 6px; padding: 6px 12px; min-height: 32px;
+    font-size: 0.8rem; font-weight: 500; background: transparent; color: var(--muted);
+    border: 1px solid transparent;
+  }
+  .shelf-tab:hover {
+    color: var(--text); background: var(--surface-2); border-color: var(--border);
   }
   .shelf-tab.active {
-    background: linear-gradient(135deg, var(--crimson), #b81d24);
-    color: #fff; border-color: transparent;
+    background: var(--text); color: #0a0a0a; border-color: var(--text); font-weight: 600;
   }
   .poster-grid {
-    display: grid; grid-template-columns: repeat(auto-fill, minmax(152px, 1fr));
-    gap: 14px;
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 14px;
   }
-  .poster-card {
-    position: relative; border-radius: 12px; overflow: hidden; background: var(--card-2);
+  .poster-item { display: flex; flex-direction: column; gap: 6px; }
+  .poster-box {
+    position: relative; border-radius: 6px; overflow: hidden; background: var(--surface-2);
     border: 1px solid var(--border); aspect-ratio: 2 / 3;
-    transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+    transition: border-color 0.15s, transform 0.15s;
   }
-  .poster-card:hover {
-    transform: translateY(-4px) scale(1.02); border-color: var(--border-hi);
-    box-shadow: 0 14px 28px rgba(0, 0, 0, 0.55);
+  .poster-item:hover .poster-box {
+    border-color: var(--border-strong); transform: translateY(-2px);
   }
-  .poster-card img {
-    width: 100%; height: 100%; object-fit: cover; display: block;
-    background: linear-gradient(135deg, #182032, #0d111a);
-  }
+  .poster-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .poster-fallback {
-    width: 100%; height: 100%; padding: 14px; display: flex; align-items: center;
-    justify-content: center; text-align: center; font-weight: 700; font-size: 0.9rem;
-    background: radial-gradient(circle at top, #1f2a44, #0c1018); color: #cbd5e1;
+    width: 100%; height: 100%; padding: 12px; display: flex; align-items: center;
+    justify-content: center; text-align: center; font-weight: 600; font-size: 0.82rem;
+    color: var(--muted); background: var(--surface-2);
   }
-  .poster-top {
-    position: absolute; top: 8px; left: 8px; right: 8px;
-    display: flex; justify-content: space-between; align-items: center; gap: 4px;
-  }
-  .poster-pill {
-    padding: 2px 7px; border-radius: 6px; font-size: 0.7rem; font-weight: 700;
-    background: rgba(7, 9, 15, 0.78); backdrop-filter: blur(8px); color: #f8fafc;
-    border: 1px solid rgba(255,255,255,0.12);
-  }
-  .poster-pill.star { color: var(--gold); }
-  .poster-grad {
-    position: absolute; inset: auto 0 0 0; padding: 34px 10px 10px;
-    background: linear-gradient(to top, rgba(7,9,15,0.96) 28%, rgba(7,9,15,0.55) 75%, transparent);
+  .poster-rate {
+    position: absolute; top: 6px; right: 6px; padding: 2px 6px; border-radius: 4px;
+    font-size: 0.7rem; font-weight: 600; background: rgba(10, 10, 10, 0.84);
+    color: #facc15; border: 1px solid rgba(255, 255, 255, 0.1);
   }
   .poster-title {
-    font-weight: 700; font-size: 0.85rem; line-height: 1.25; margin-bottom: 4px;
-    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    font-weight: 600; font-size: 0.82rem; line-height: 1.25; color: var(--text);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
-  .poster-sub {
+  .poster-meta {
     display: flex; justify-content: space-between; align-items: center;
-    gap: 6px; font-size: 0.73rem; color: var(--muted);
+    font-size: 0.72rem; color: var(--muted); gap: 6px;
   }
   .toast {
-    position: fixed; bottom: 20px; right: 20px; z-index: 60;
-    background: rgba(18, 24, 38, 0.95); color: var(--text);
-    border: 1px solid var(--border-hi); padding: 11px 16px; border-radius: 11px;
-    font-size: 0.86rem; font-weight: 600; backdrop-filter: blur(12px);
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5); display: none;
+    position: fixed; bottom: 18px; right: 18px; z-index: 60;
+    background: var(--surface-2); color: var(--text); border: 1px solid var(--border-strong);
+    padding: 9px 14px; border-radius: 6px; font-size: 0.83rem; font-weight: 500;
+    display: none;
   }
-  .err { font-size: 0.85rem; color: #ff8a96; margin-top: 8px; }
+  .err { font-size: 0.84rem; color: #f87171; margin-top: 8px; }
 
-  @media (max-width: 900px) {
-    .kpi-grid { grid-template-columns: repeat(2, 1fr); }
-  }
   @media (max-width: 760px) {
-    .wrap { padding: 14px 10px 72px; }
-    .card { padding: 14px 12px; border-radius: 14px; }
-    .kpi-grid { grid-template-columns: repeat(2, 1fr); gap: 8px; }
-    .kpi { padding: 11px 12px; }
-    .kpi-val { font-size: 1.2rem; }
+    .topbar-in { padding: 10px 14px; }
+    .wrap { padding: 14px 12px 64px; }
+    .section { padding: 14px 12px; }
+    .stats-bar { grid-template-columns: repeat(2, 1fr); }
+    .stat:nth-child(2) { border-right: 0; }
+    .stat:nth-child(1), .stat:nth-child(2) { border-bottom: 1px solid var(--border); }
     input[type=text], input[type=number], select { font-size: 16px; }
-    .poster-grid { grid-template-columns: repeat(2, 1fr); gap: 10px; }
+    .poster-grid { grid-template-columns: repeat(3, 1fr); gap: 10px; }
     table, thead, tbody, th, td, tr { display: block; }
     thead { display: none; }
     tbody tr {
-      background: var(--card-2); border: 1px solid var(--border);
-      border-radius: 12px; padding: 10px 12px; margin-bottom: 10px;
+      background: var(--bg); border: 1px solid var(--border);
+      border-radius: 6px; padding: 10px 12px; margin-bottom: 10px;
     }
     tbody td {
       display: flex; justify-content: space-between; align-items: center;
-      gap: 10px; padding: 7px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      gap: 10px; padding: 6px 0; border-bottom: 1px solid #1c1c1c;
     }
     tbody td:last-child { border-bottom: 0; padding-top: 10px; }
     tbody td::before {
       content: attr(data-label); font-size: 0.72rem; color: var(--muted);
-      font-weight: 600; text-transform: uppercase; flex-shrink: 0;
+      font-weight: 500; text-transform: uppercase; flex-shrink: 0;
     }
     tbody td.actions::before { display: none; }
     tbody td.actions { width: 100%; justify-content: stretch; }
-    tbody td.actions button { flex: 1; min-height: 38px; }
+    tbody td.actions button { flex: 1; min-height: 36px; }
     .kw { max-width: 60%; text-align: right; }
+  }
+  @media (max-width: 480px) {
+    .poster-grid { grid-template-columns: repeat(2, 1fr); }
   }
 </style>
 </head>
@@ -307,16 +280,13 @@ ADMIN_HTML = """<!doctype html>
 <header class="topbar">
   <div class="topbar-in">
     <div class="brand">
-      <div class="logo">▶</div>
-      <div>
-        <h1>Telegram Stremio Catalogs</h1>
-        <div class="tag">OTT Catalog Studio • Live Addon Control</div>
-      </div>
+      <div class="mark">TS</div>
+      <h1>Telegram Stremio Catalogs</h1>
     </div>
     <div class="top-actions">
       <span class="status-dot">
         <span id="connDot" class="dot"></span>
-        <span id="connText">Connecting...</span>
+        <span id="connText">Connecting</span>
       </span>
       <button type="button" class="sm" onclick="copyUrl()">Copy Addon URL</button>
     </div>
@@ -324,33 +294,29 @@ ADMIN_HTML = """<!doctype html>
 </header>
 
 <div class="wrap">
-  <div class="kpi-grid">
-    <div class="kpi">
-      <div class="kpi-lbl">Indexed Media</div>
-      <div class="kpi-val" id="statFiles">-</div>
-      <div class="kpi-sub">Telegram videos</div>
+  <div class="stats-bar">
+    <div class="stat">
+      <div class="stat-lbl">Indexed Media</div>
+      <div class="stat-val" id="statFiles">-</div>
     </div>
-    <div class="kpi">
-      <div class="kpi-lbl">Active Catalogs</div>
-      <div class="kpi-val" id="statEnabled">0</div>
-      <div class="kpi-sub">of <span id="statTotal">0</span> configured</div>
+    <div class="stat">
+      <div class="stat-lbl">Active Catalogs</div>
+      <div class="stat-val"><span id="statEnabled">0</span> / <span id="statTotal">0</span></div>
     </div>
-    <div class="kpi">
-      <div class="kpi-lbl">Allowed Chats</div>
-      <div class="kpi-val" id="statChats">0</div>
-      <div class="kpi-sub">Channels & groups</div>
+    <div class="stat">
+      <div class="stat-lbl">Telegram Chats</div>
+      <div class="stat-val" id="statChats">0</div>
     </div>
-    <div class="kpi">
-      <div class="kpi-lbl">Live Search</div>
-      <div class="kpi-val" id="statLive">-</div>
-      <div class="kpi-sub">Cross-addon lookup</div>
+    <div class="stat">
+      <div class="stat-lbl">Live Search</div>
+      <div class="stat-val" id="statLive">-</div>
     </div>
   </div>
 
-  <div class="card">
-    <div class="card-head">
-      <h3>Addon Install URL</h3>
-      <a id="manifestLink" class="btn sec sm" href="manifest.json" target="_blank">Open JSON</a>
+  <div class="section">
+    <div class="section-head">
+      <h3>Addon Manifest URL</h3>
+      <a id="manifestLink" class="btn sec sm" href="manifest.json" target="_blank">View JSON</a>
     </div>
     <div class="row">
       <input id="addonUrl" class="url-box" type="text" readonly>
@@ -358,22 +324,22 @@ ADMIN_HTML = """<!doctype html>
     </div>
   </div>
 
-  <div class="card" id="shelfCard">
-    <div class="card-head">
-      <h3 id="previewTitle">Catalog Showcase</h3>
-      <span class="sub">Click any tab or row Preview to inspect posters</span>
+  <div class="section" id="shelfCard">
+    <div class="section-head">
+      <h3 id="previewTitle">Catalog Preview</h3>
+      <span class="sub">Select a catalog to inspect items</span>
     </div>
     <div class="shelf-tabs" id="shelfTabs"></div>
     <div class="poster-grid" id="previewList"></div>
   </div>
 
-  <div class="card">
-    <div class="card-head">
-      <h3 id="formTitle">Create / Edit Catalog</h3>
-      <button type="button" class="sec sm" onclick="resetForm()">New / Clear</button>
+  <div class="section">
+    <div class="section-head">
+      <h3 id="formTitle">Add / Edit Catalog</h3>
+      <button type="button" class="sec sm" onclick="resetForm()">Clear</button>
     </div>
     <div class="presets">
-      <span>Quick presets:</span>
+      <span>Presets:</span>
       <button type="button" class="chip"
         onclick="fillPreset('malayalam','Malayalam Movies','malayalam,mal')">+ Malayalam</button>
       <button type="button" class="chip"
@@ -416,7 +382,7 @@ ADMIN_HTML = """<!doctype html>
           <label>Catalog Source</label>
           <select id="fSource">
             <option value="both">Both (Telegram + IMDb)</option>
-            <option value="imdb">IMDb / Cinemeta Only</option>
+            <option value="imdb">IMDb / TMDB Only</option>
             <option value="telegram">Telegram Only</option>
           </select>
         </div>
@@ -450,10 +416,10 @@ ADMIN_HTML = """<!doctype html>
     </form>
   </div>
 
-  <div class="card">
-    <div class="card-head">
+  <div class="section">
+    <div class="section-head">
       <h3>Configured Catalogs</h3>
-      <span class="sub">Drag rows (or use ↑/↓) to reorder</span>
+      <span class="sub">Drag rows or use ↑ / ↓ to reorder</span>
     </div>
     <div class="table-wrap">
       <table>
@@ -492,7 +458,7 @@ async function loadHealth() {
     const h = await res.json();
     const ok = h.status === "ok";
     document.getElementById("connDot").className = ok ? "dot" : "dot off";
-    document.getElementById("connText").textContent = ok ? "Telegram Connected" : "Disconnected";
+    document.getElementById("connText").textContent = ok ? "Connected" : "Disconnected";
     document.getElementById("statFiles").textContent = h.indexed_files ?? 0;
     document.getElementById("statLive").textContent = h.live_search ? "On" : "Off";
   } catch (_) {}
@@ -516,8 +482,7 @@ async function load() {
     const btn = document.createElement("button");
     btn.type = "button";
     const key = `${c.media_type}:${c.id}`;
-    const isAct = activePreview === key;
-    btn.className = "shelf-tab" + (isAct ? " active" : "");
+    btn.className = "shelf-tab" + (activePreview === key ? " active" : "");
     btn.textContent = c.name;
     btn.onclick = () => previewCat(c.media_type, c.id, c.name);
     tabs.appendChild(btn);
@@ -562,7 +527,6 @@ async function load() {
       : '<span class="badge off">Off</span>';
     const src = c.source || "telegram";
     const srcLabel = src === "both" ? "TG + IMDb" : (src === "imdb" ? "IMDb" : "Telegram");
-    const srcClass = src === "both" ? "ott" : (src === "imdb" ? "imdb" : "");
     const args = `${JSON.stringify(c.media_type)}, ${JSON.stringify(c.id)}`;
     tr.innerHTML = `
       <td data-label="Order">
@@ -576,7 +540,7 @@ async function load() {
       <td data-label="ID / Type">
         <code>${esc(c.id)}</code> <span class="badge">${esc(c.media_type)}</span>
       </td>
-      <td data-label="Source"><span class="badge ${srcClass}">${srcLabel}</span></td>
+      <td data-label="Source"><span class="badge">${srcLabel}</span></td>
       <td data-label="Keywords" class="kw" title="${esc(c.keywords || "All")}">
         ${esc(c.keywords || "All")}
       </td>
@@ -606,7 +570,7 @@ async function moveCatalog(fromIdx, toIdx) {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(items),
   });
   if (res.ok) {
-    notify("Order updated!");
+    notify("Order updated");
     await load();
   }
 }
@@ -632,7 +596,7 @@ function editCat(c) {
 }
 
 function resetForm() {
-  document.getElementById("formTitle").textContent = "Create / Edit Catalog";
+  document.getElementById("formTitle").textContent = "Add / Edit Catalog";
   document.getElementById("catForm").reset();
   document.getElementById("fSource").value = "both";
   document.getElementById("fImdb").checked = true;
@@ -691,7 +655,7 @@ async function saveCatalog(e) {
     document.getElementById("errMsg").textContent = err.detail || "Save failed";
     return;
   }
-  notify("Catalog saved!");
+  notify("Catalog saved");
   resetForm();
   await load();
 }
@@ -711,25 +675,24 @@ async function previewCat(type, id, name, scroll = true) {
     if (c) b.classList.toggle("active", `${c.media_type}:${c.id}` === activePreview);
   });
   const list = document.getElementById("previewList");
-  list.innerHTML = "<div class='sub'>Loading posters...</div>";
+  list.innerHTML = "<div class='sub'>Loading...</div>";
   const t = encodeURIComponent(type), cid = encodeURIComponent(id);
   const res = await fetch(`${base}/api/catalogs/${t}/${cid}/preview`);
   const data = await res.json();
-  document.getElementById("previewTitle").textContent = `Preview: ${name} (${data.metas.length})`;
+  document.getElementById("previewTitle").textContent = `${name} (${data.metas.length})`;
   list.innerHTML = data.metas.length
     ? data.metas.map(m => {
-        const rel = m.released ? m.released.slice(0, 10) : (m.releaseInfo || "");
+        const rel = m.released ? m.released.slice(0, 10) : (m.releaseInfo || "—");
         const poster = m.poster
           ? `<img src="${esc(m.poster)}" alt="${esc(m.name)}" loading="lazy">`
           : `<div class="poster-fallback">${esc(m.name)}</div>`;
         const rate = m.imdbRating
-          ? `<span class="poster-pill star">★ ${esc(m.imdbRating)}</span>`
-          : "<span></span>";
-        return `<div class="poster-card">${poster}` +
-          `<div class="poster-top"><span class="poster-pill">${esc(m.type || type)}</span>` +
-          `${rate}</div><div class="poster-grad"><div class="poster-title">${esc(m.name)}</div>` +
-          `<div class="poster-sub"><span>${esc(rel || "—")}</span>` +
-          `<code>${esc(m.id)}</code></div></div></div>`;
+          ? `<span class="poster-rate">★ ${esc(m.imdbRating)}</span>`
+          : "";
+        return `<div class="poster-item"><div class="poster-box">${poster}${rate}</div>` +
+          `<div class="poster-title" title="${esc(m.name)}">${esc(m.name)}</div>` +
+          `<div class="poster-meta"><span>${esc(rel)}</span>` +
+          `<code>${esc(m.id)}</code></div></div>`;
       }).join("")
     : "<div class='sub'>No matching items yet.</div>";
   if (scroll) {
@@ -739,7 +702,7 @@ async function previewCat(type, id, name, scroll = true) {
 
 function copyUrl() {
   navigator.clipboard.writeText(document.getElementById("addonUrl").value);
-  notify("Addon URL copied!");
+  notify("Addon URL copied");
 }
 
 loadHealth();
