@@ -22,6 +22,11 @@ LANGUAGE_CODES = {
     "kannada": "kn", "kan": "kn", "korean": "ko", "japanese": "ja",
     "spanish": "es", "french": "fr", "english": "en",
 }
+OTT_KEYWORDS = {
+    "ott", "web-dl", "webrip", "amzn", "nf", "netflix", "prime", "dsnp",
+    "hotstar", "jhs", "jiocinema", "sonyliv", "sony", "zee5", "aha",
+    "sunnxt", "manoramamax", "hoichoi", "etvwin",
+}
 
 
 def extract_year(meta: dict) -> int | None:
@@ -140,25 +145,30 @@ class Metadata:
     ) -> tuple[list[dict], bool]:
         terms = [t.strip().lower() for t in keywords.split(",") if t.strip()]
         lang = next((LANGUAGE_CODES[t] for t in terms if t in LANGUAGE_CODES), None)
-        is_ott = any(t in {"ott", "web-dl", "webrip", "netflix", "prime", "amzn"} for t in terms)
+        is_ott = any(t in OTT_KEYWORDS for t in terms)
         if not lang and not is_ott:
             return [], False
         tmdb_type = "tv" if media_type == "series" else "movie"
         page = skip // 20 + 1
+        today = date.today().isoformat()
         date_field = "first_air_date" if tmdb_type == "tv" else "primary_release_date"
-        params = {
-            "page": page,
-            f"{date_field}.lte": date.today().isoformat(),
-            "sort_by": f"{date_field}.desc" if sort_by == "release_desc" else "popularity.desc",
-        }
+        if is_ott and tmdb_type == "movie":
+            params = {
+                "page": page,
+                "with_release_type": "4",
+                "release_date.lte": today,
+                "sort_by": "release_date.desc" if sort_by == "release_desc" else "popularity.desc",
+            }
+        else:
+            params = {
+                "page": page,
+                f"{date_field}.lte": today,
+                "sort_by": (
+                    f"{date_field}.desc" if sort_by == "release_desc" else "popularity.desc"
+                ),
+            }
         if lang:
             params["with_original_language"] = lang
-        if is_ott:
-            params["with_watch_monetization_types"] = "flatrate"
-            params["watch_region"] = "IN"
-            if tmdb_type == "movie":
-                params["with_release_type"] = "4"
-                params["release_date.lte"] = date.today().isoformat()
         data = await self._tmdb_get(f"discover/{tmdb_type}", api_key, params, ttl=1800)
         results = data.get("results") or []
         if not results:
