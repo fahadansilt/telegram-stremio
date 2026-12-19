@@ -260,3 +260,25 @@ async def test_catalog_source_imdb_and_both_merges_and_deduplicates(service, mon
     both_res = (await service.http.get("/catalog/movie/trending.json")).json()
     assert [m["id"] for m in both_res["metas"]] == ["tt0133093", "tt9999001"]
     assert both_res["hasMore"] is True
+
+
+async def test_keyword_catalog_skips_unfiltered_cinemeta_without_tmdb_key(
+    service, monkeypatch
+):
+    from app.metadata import Metadata
+
+    called = []
+
+    async def fake_request(path, ttl=86400):
+        called.append(path)
+        return {"metas": [{"id": "tt9999999", "name": "Unrelated Movie"}]}
+
+    meta = Metadata(service.db, enabled=True)
+    monkeypatch.setattr(meta, "request", fake_request)
+    metas, has_more = await meta.catalog(
+        "movie", "malayalam", "release_desc", "malayalam,mal", "", 0, tmdb_api_key=""
+    )
+    await meta.close()
+    assert metas == []
+    assert has_more is False
+    assert called == []

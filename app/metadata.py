@@ -205,13 +205,12 @@ class Metadata:
             )
             raw_metas = data.get("metas") or []
             has_more = False
-        elif tmdb_api_key and keywords.strip():
-            metas, has_more = await self._tmdb_catalog(
+        elif keywords.strip():
+            if not tmdb_api_key:
+                return [], False
+            return await self._tmdb_catalog(
                 media_type, sort_by, keywords, skip, tmdb_api_key
             )
-            if metas:
-                return metas, has_more
-            raw_metas = []
         else:
             cinemeta_id = (
                 "year" if sort_by == "release_desc" and catalog_id != "trending" else "top"
