@@ -156,6 +156,9 @@ class Metadata:
         if is_ott:
             params["with_watch_monetization_types"] = "flatrate"
             params["watch_region"] = "IN"
+            if tmdb_type == "movie":
+                params["with_release_type"] = "4"
+                params["release_date.lte"] = date.today().isoformat()
         data = await self._tmdb_get(f"discover/{tmdb_type}", api_key, params, ttl=1800)
         results = data.get("results") or []
         if not results:
