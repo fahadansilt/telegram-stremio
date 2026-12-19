@@ -114,9 +114,16 @@ class Metadata:
         if cached is not None:
             return cached
         try:
+            headers = {}
+            req_params = dict(params or {})
+            if api_key.startswith("eyJ") or len(api_key) > 48:
+                headers["Authorization"] = f"Bearer {api_key}"
+            else:
+                req_params["api_key"] = api_key
             response = await self.http.get(
                 f"https://api.themoviedb.org/3/{path}",
-                params={**(params or {}), "api_key": api_key},
+                params=req_params,
+                headers=headers,
             )
             response.raise_for_status()
             value = response.json()
