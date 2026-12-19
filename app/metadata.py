@@ -1,5 +1,7 @@
+import asyncio
 import logging
 import re
+from datetime import date
 from urllib.parse import quote
 
 import httpx
@@ -14,6 +16,12 @@ META_FIELDS = (
     "name", "poster", "background", "description", "releaseInfo", "released",
     "genres", "imdbRating",
 )
+LANGUAGE_CODES = {
+    "malayalam": "ml", "mal": "ml", "tamil": "ta", "tam": "ta",
+    "hindi": "hi", "hin": "hi", "telugu": "te", "tel": "te",
+    "kannada": "kn", "kan": "kn", "korean": "ko", "japanese": "ja",
+    "spanish": "es", "french": "fr", "english": "en",
+}
 
 
 def extract_year(meta: dict) -> int | None:
@@ -81,7 +89,7 @@ class Metadata:
     async def close(self):
         await self.http.aclose()
 
-    async def request(self, path: str) -> dict:
+    async def request(self, path: str, ttl: int = 86400) -> dict:
         cached = await self.db.cache_get(path)
         if cached is not None:
             return cached
@@ -94,8 +102,138 @@ class Metadata:
         except (httpx.HTTPError, ValueError):
             log.warning("Cinemeta lookup unavailable; keeping Telegram metadata")
             return {}
-        await self.db.cache_set(path, value)
+        await self.db.cache_set(path, value, ttl=ttl)
         return value
+
+    async def _tmdb_get(
+        self, path: str, api_key: str, params: dict | None = None, ttl: int = 1800,
+    ) -> dict:
+        query = "&".join(f"{k}={quote(str(v), safe='')}" for k, v in sorted((params or {}).items()))
+        cache_key = f"tmdb:{path}?{query}"
+        cached = await self.db.cache_get(cache_key)
+        if cached is not None:
+            return cached
+        try:
+            response = await self.http.get(
+                f"https://api.themoviedb.org/3/{path}",
+                params={**(params or {}), "api_key": api_key},
+            )
+            response.raise_for_status()
+            value = response.json()
+            if not isinstance(value, dict):
+                return {}
+        except (httpx.HTTPError, ValueError):
+            log.warning("TMDB lookup unavailable")
+            return {}
+        await self.db.cache_set(cache_key, value, ttl=ttl)
+        return value
+
+    async def _tmdb_catalog(
+        self, media_type: str, sort_by: str, keywords: str, skip: int, api_key: str,
+    ) -> tuple[list[dict], bool]:
+        terms = [t.strip().lower() for t in keywords.split(",") if t.strip()]
+        lang = next((LANGUAGE_CODES[t] for t in terms if t in LANGUAGE_CODES), None)
+        is_ott = any(t in {"ott", "web-dl", "webrip", "netflix", "prime", "amzn"} for t in terms)
+        if not lang and not is_ott:
+            return [], False
+        tmdb_type = "tv" if media_type == "series" else "movie"
+        page = skip // 20 + 1
+        date_field = "first_air_date" if tmdb_type == "tv" else "primary_release_date"
+        params = {
+            "page": page,
+            f"{date_field}.lte": date.today().isoformat(),
+            "sort_by": f"{date_field}.desc" if sort_by == "release_desc" else "popularity.desc",
+        }
+        if lang:
+            params["with_original_language"] = lang
+        if is_ott:
+            params["with_watch_monetization_types"] = "flatrate"
+            params["watch_region"] = "IN"
+        data = await self._tmdb_get(f"discover/{tmdb_type}", api_key, params, ttl=1800)
+        results = data.get("results") or []
+        if not results:
+            return [], False
+
+        async def to_meta(item: dict) -> dict | None:
+            ext = await self._tmdb_get(
+                f"{tmdb_type}/{item['id']}/external_ids", api_key, ttl=604800
+            )
+            imdb_id = ext.get("imdb_id")
+            if not imdb_id or not IMDB.fullmatch(imdb_id):
+                return None
+            rel = item.get("release_date") or item.get("first_air_date") or ""
+            meta = {
+                "id": imdb_id,
+                "type": media_type,
+                "name": item.get("title") or item.get("name") or "",
+                "description": item.get("overview") or "",
+                "behaviorHints": {},
+            }
+            if item.get("poster_path"):
+                meta["poster"] = f"https://image.tmdb.org/t/p/w500{item['poster_path']}"
+            if item.get("backdrop_path"):
+                meta["background"] = f"https://image.tmdb.org/t/p/w780{item['backdrop_path']}"
+            if rel:
+                meta["releaseInfo"] = rel[:4]
+                meta["released"] = rel
+            if item.get("vote_average"):
+                meta["imdbRating"] = str(round(float(item["vote_average"]), 1))
+            return meta
+
+        items = await asyncio.gather(*(to_meta(item) for item in results))
+        metas = [m for m in items if m is not None]
+        has_more = page < int(data.get("total_pages") or 1)
+        return metas, has_more
+
+    async def catalog(
+        self,
+        media_type: str,
+        catalog_id: str,
+        sort_by: str,
+        keywords: str,
+        search: str,
+        skip: int,
+        tmdb_api_key: str = "",
+    ) -> tuple[list[dict], bool]:
+        if not self.enabled:
+            return [], False
+        if search:
+            if skip > 0:
+                return [], False
+            data = await self.request(
+                f"catalog/{media_type}/top/search={quote(search, safe='')}.json", ttl=1800
+            )
+            raw_metas = data.get("metas") or []
+            has_more = False
+        elif tmdb_api_key and keywords.strip():
+            metas, has_more = await self._tmdb_catalog(
+                media_type, sort_by, keywords, skip, tmdb_api_key
+            )
+            if metas:
+                return metas, has_more
+            raw_metas = []
+        else:
+            cinemeta_id = (
+                "year" if sort_by == "release_desc" and catalog_id != "trending" else "top"
+            )
+            path = (
+                f"catalog/{media_type}/{cinemeta_id}/skip={skip}.json"
+                if skip > 0 else f"catalog/{media_type}/{cinemeta_id}.json"
+            )
+            data = await self.request(path, ttl=1800)
+            raw_metas = data.get("metas") or []
+            has_more = len(raw_metas) >= 50
+        metas = []
+        for item in raw_metas:
+            item_id = item.get("id", "")
+            if not IMDB.fullmatch(item_id):
+                continue
+            clean = {key: item[key] for key in META_FIELDS if key in item}
+            clean["id"] = item_id
+            clean["type"] = media_type
+            clean["behaviorHints"] = {}
+            metas.append(clean)
+        return metas, has_more
 
     async def get(self, imdb_id: str, media_type: str = "movie") -> dict:
         _, _, clean = await self.lookup_target(imdb_id, media_type)

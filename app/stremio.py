@@ -100,19 +100,37 @@ async def catalog(request: Request, media_type: str, catalog_id: str, extra: str
             raise ValueError
     except ValueError as exc:
         raise HTTPException(400, "skip must be a non-negative integer") from exc
-    records = await request.app.state.db.catalog(
-        request.app.state.telegram.allowed_chats,
-        params.get("search", ""),
-        skip,
-        media_type,
-        keywords=cat["keywords"],
-        chat_ids=cat["chat_ids"],
-        sort_by=cat["sort_by"],
-        dedupe_imdb=bool(cat["use_imdb_id"]),
-    )
+    search = params.get("search", "")
+    source = cat.get("source", "telegram")
     use_imdb = bool(cat["use_imdb_id"])
-    result = {"metas": [meta_for(record, use_imdb_id=use_imdb) for record in records]}
-    if len(records) == 100:
+
+    local_metas = []
+    if source in {"telegram", "both"}:
+        records = await request.app.state.db.catalog(
+            request.app.state.telegram.allowed_chats,
+            search,
+            skip,
+            media_type,
+            keywords=cat["keywords"],
+            chat_ids=cat["chat_ids"],
+            sort_by=cat["sort_by"],
+            dedupe_imdb=use_imdb,
+        )
+        local_metas = [meta_for(record, use_imdb_id=use_imdb) for record in records]
+
+    ext_metas, ext_has_more = [], False
+    metadata = getattr(request.app.state, "metadata", None)
+    if source in {"imdb", "both"} and metadata is not None:
+        tmdb_key = request.app.state.settings.tmdb_api_key.get_secret_value()
+        ext_metas, ext_has_more = await metadata.catalog(
+            media_type, catalog_id, cat["sort_by"], cat["keywords"], search, skip,
+            tmdb_api_key=tmdb_key,
+        )
+
+    seen = {item["id"] for item in local_metas}
+    metas = list(local_metas) + [item for item in ext_metas if item["id"] not in seen]
+    result = {"metas": metas}
+    if len(local_metas) == 100 or ext_has_more:
         result["hasMore"] = True
     return result
 

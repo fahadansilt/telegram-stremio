@@ -17,6 +17,7 @@ class CatalogPayload(BaseModel):
     keywords: str = ""
     chat_ids: str = ""
     sort_by: str = "release_desc"
+    source: str = "both"
     use_imdb_id: bool = True
     enabled: bool = True
     position: int = 0
@@ -258,6 +259,14 @@ ADMIN_HTML = """<!doctype html>
           </select>
         </div>
         <div>
+          <label>Catalog Source</label>
+          <select id="fSource">
+            <option value="both">Both (Telegram + IMDb)</option>
+            <option value="imdb">IMDb / Cinemeta Only</option>
+            <option value="telegram">Telegram Only</option>
+          </select>
+        </div>
+        <div>
           <label>Keywords / Language (comma-separated, blank = all)</label>
           <input id="fKeywords" type="text" placeholder="malayalam,mal">
         </div>
@@ -294,7 +303,7 @@ ADMIN_HTML = """<!doctype html>
       <table>
         <thead>
           <tr>
-            <th>Order</th><th>Name</th><th>ID / Type</th><th>Keywords</th>
+            <th>Order</th><th>Name</th><th>ID / Type</th><th>Source</th><th>Keywords</th>
             <th>Sort</th><th>IMDb</th><th>Status</th><th>Actions</th>
           </tr>
         </thead>
@@ -370,6 +379,8 @@ async function load() {
     const statusBadge = c.enabled
       ? '<span class="badge ok">On</span>'
       : '<span class="badge off">Off</span>';
+    const src = c.source || "telegram";
+    const srcLabel = src === "both" ? "TG + IMDb" : (src === "imdb" ? "IMDb" : "Telegram");
     const args = `${JSON.stringify(c.media_type)}, ${JSON.stringify(c.id)}`;
     tr.innerHTML = `
       <td data-label="Order">
@@ -383,6 +394,7 @@ async function load() {
       <td data-label="ID / Type">
         <code>${esc(c.id)}</code> <span class="badge">${esc(c.media_type)}</span>
       </td>
+      <td data-label="Source"><span class="badge">${srcLabel}</span></td>
       <td data-label="Keywords" class="kw" title="${esc(c.keywords || "All")}">
         ${esc(c.keywords || "All")}
       </td>
@@ -428,6 +440,7 @@ function editCat(c) {
   document.getElementById("fName").value = c.name;
   document.getElementById("fType").value = c.media_type;
   document.getElementById("fSort").value = c.sort_by;
+  document.getElementById("fSource").value = c.source || "telegram";
   document.getElementById("fKeywords").value = c.keywords;
   document.getElementById("fChats").value = c.chat_ids;
   document.getElementById("fPos").value = c.position;
@@ -439,6 +452,7 @@ function editCat(c) {
 function resetForm() {
   document.getElementById("formTitle").textContent = "Add / Edit Catalog";
   document.getElementById("catForm").reset();
+  document.getElementById("fSource").value = "both";
   document.getElementById("fImdb").checked = true;
   document.getElementById("fEnabled").checked = true;
   document.getElementById("errMsg").textContent = "";
@@ -450,6 +464,7 @@ function fillPreset(id, name, keywords) {
   document.getElementById("fName").value = name;
   document.getElementById("fType").value = "movie";
   document.getElementById("fSort").value = "release_desc";
+  document.getElementById("fSource").value = "both";
   document.getElementById("fKeywords").value = keywords;
   document.getElementById("fPos").value = String(state.catalogs.length);
   document.getElementById("fImdb").checked = true;
@@ -459,8 +474,8 @@ function fillPreset(id, name, keywords) {
 async function toggleCat(c) {
   const payload = {
     id: c.id, name: c.name, media_type: c.media_type, sort_by: c.sort_by,
-    keywords: c.keywords, chat_ids: c.chat_ids, position: c.position,
-    use_imdb_id: !!c.use_imdb_id, enabled: !c.enabled,
+    source: c.source || "telegram", keywords: c.keywords, chat_ids: c.chat_ids,
+    position: c.position, use_imdb_id: !!c.use_imdb_id, enabled: !c.enabled,
   };
   const res = await fetch(base + "/api/catalogs", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
@@ -479,6 +494,7 @@ async function saveCatalog(e) {
     name: document.getElementById("fName").value.trim(),
     media_type: document.getElementById("fType").value,
     sort_by: document.getElementById("fSort").value,
+    source: document.getElementById("fSource").value,
     keywords: document.getElementById("fKeywords").value.trim(),
     chat_ids: document.getElementById("fChats").value.trim(),
     position: parseInt(document.getElementById("fPos").value || "0", 10),
@@ -561,6 +577,8 @@ async def api_save_catalog(request: Request, payload: CatalogPayload):
         raise HTTPException(400, "media_type must be 'movie' or 'series'")
     if payload.sort_by not in {"posted_at", "release_desc"}:
         raise HTTPException(400, "sort_by must be 'posted_at' or 'release_desc'")
+    if payload.source not in {"telegram", "imdb", "both"}:
+        raise HTTPException(400, "source must be 'telegram', 'imdb', or 'both'")
     if not CATALOG_ID_RE.fullmatch(payload.id):
         raise HTTPException(400, "id must match [a-z0-9][a-z0-9_-]{0,63}")
     await request.app.state.db.upsert_catalog(payload.model_dump())
@@ -585,16 +603,30 @@ async def api_preview_catalog(request: Request, media_type: str, catalog_id: str
     cat = await request.app.state.db.get_catalog(media_type, catalog_id)
     if cat is None:
         raise HTTPException(404, "Catalog not found")
-    records = await request.app.state.db.catalog(
-        request.app.state.telegram.allowed_chats,
-        "",
-        0,
-        media_type,
-        keywords=cat["keywords"],
-        chat_ids=cat["chat_ids"],
-        sort_by=cat["sort_by"],
-        dedupe_imdb=bool(cat["use_imdb_id"]),
-        limit=20,
-    )
+    source = cat.get("source", "telegram")
     use_imdb = bool(cat["use_imdb_id"])
-    return {"metas": [meta_for(record, use_imdb_id=use_imdb) for record in records]}
+    local_metas = []
+    if source in {"telegram", "both"}:
+        records = await request.app.state.db.catalog(
+            request.app.state.telegram.allowed_chats,
+            "",
+            0,
+            media_type,
+            keywords=cat["keywords"],
+            chat_ids=cat["chat_ids"],
+            sort_by=cat["sort_by"],
+            dedupe_imdb=use_imdb,
+            limit=20,
+        )
+        local_metas = [meta_for(record, use_imdb_id=use_imdb) for record in records]
+    ext_metas = []
+    metadata = getattr(request.app.state, "metadata", None)
+    if source in {"imdb", "both"} and metadata is not None:
+        tmdb_key = request.app.state.settings.tmdb_api_key.get_secret_value()
+        ext_metas, _ = await metadata.catalog(
+            media_type, catalog_id, cat["sort_by"], cat["keywords"], "", 0,
+            tmdb_api_key=tmdb_key,
+        )
+    seen = {item["id"] for item in local_metas}
+    metas = list(local_metas) + [item for item in ext_metas if item["id"] not in seen]
+    return {"metas": metas[:20]}

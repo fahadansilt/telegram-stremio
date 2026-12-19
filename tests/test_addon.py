@@ -227,3 +227,36 @@ async def test_web_ui_manages_catalogs_on_same_addon_url(service):
     reordered = (await service.http.get("/manifest.json")).json()["catalogs"]
     pos = {(c["type"], c["id"]): idx for idx, c in enumerate(reordered)}
     assert pos[("movie", "latest-ott")] < pos[("movie", "trending")]
+
+
+async def test_catalog_source_imdb_and_both_merges_and_deduplicates(service, monkeypatch):
+    async def fake_ext_catalog(
+        media_type, catalog_id, sort_by, keywords, search, skip, tmdb_api_key=""
+    ):
+        return [
+            {"id": "tt0133093", "type": media_type, "name": "The Matrix", "behaviorHints": {}},
+            {
+                "id": "tt9999001", "type": media_type,
+                "name": "External Release", "behaviorHints": {},
+            },
+        ], True
+
+    monkeypatch.setattr(service.app.state.metadata, "catalog", fake_ext_catalog)
+
+    await service.http.post("/api/catalogs", json={
+        "id": "imdb-only",
+        "name": "IMDb Only",
+        "media_type": "movie",
+        "source": "imdb",
+        "sort_by": "release_desc",
+        "use_imdb_id": True,
+        "enabled": True,
+        "position": 10,
+    })
+    imdb_res = (await service.http.get("/catalog/movie/imdb-only.json")).json()
+    assert [m["id"] for m in imdb_res["metas"]] == ["tt0133093", "tt9999001"]
+    assert imdb_res["hasMore"] is True
+
+    both_res = (await service.http.get("/catalog/movie/trending.json")).json()
+    assert [m["id"] for m in both_res["metas"]] == ["tt0133093", "tt9999001"]
+    assert both_res["hasMore"] is True

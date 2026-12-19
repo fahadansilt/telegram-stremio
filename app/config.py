@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     public_base_url: str = "http://localhost:8000"
     addon_token: SecretStr = SecretStr("")
     metadata_lookup: bool = True
+    tmdb_api_key: SecretStr = SecretStr("")
     history_limit: int = Field(default=1000, ge=0)
     sync_interval: int = Field(default=300, ge=10)
     max_streams: int = Field(default=8, ge=1, le=32)

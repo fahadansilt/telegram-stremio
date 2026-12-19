@@ -29,6 +29,7 @@ def create_app(settings: Settings | None = None, telegram_factory=Telegram) -> F
         telegram = telegram_factory(settings, db, metadata)
         app.state.settings = settings
         app.state.db = db
+        app.state.metadata = metadata
         app.state.telegram = telegram
         app.state.stream_slots = asyncio.Semaphore(settings.max_streams)
         app.state.chunk_cache = ChunkCache(settings.chunk_cache_mb * 1024 * 1024)

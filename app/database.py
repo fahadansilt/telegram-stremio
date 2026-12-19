@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS catalogs (
     use_imdb_id INTEGER NOT NULL DEFAULT 1,
     enabled INTEGER NOT NULL DEFAULT 1,
     position INTEGER NOT NULL DEFAULT 0,
+    source TEXT NOT NULL DEFAULT 'telegram',
     PRIMARY KEY (media_type, id)
 );
 CREATE TABLE IF NOT EXISTS sync_state (
@@ -163,6 +164,18 @@ class Database:
                 trending,
             )
             await self.connection.execute("PRAGMA user_version=4")
+        async with self.connection.execute("PRAGMA table_info(catalogs)") as cursor:
+            cat_columns = {row["name"] for row in await cursor.fetchall()}
+        if "source" not in cat_columns:
+            await self.connection.execute(
+                "ALTER TABLE catalogs ADD COLUMN source TEXT NOT NULL DEFAULT 'telegram'"
+            )
+        if version < 5:
+            await self.connection.execute(
+                "UPDATE catalogs SET source='both' "
+                "WHERE id IN ('trending', 'latest-ott', 'malayalam', 'tamil')"
+            )
+            await self.connection.execute("PRAGMA user_version=5")
         await self.connection.execute(
             "CREATE INDEX IF NOT EXISTS files_series ON files(series_key,season,episode)"
         )
@@ -280,16 +293,17 @@ class Database:
     async def upsert_catalog(self, data: dict):
         await self.execute(
             "INSERT INTO catalogs (media_type,id,name,keywords,chat_ids,sort_by,"
-            "use_imdb_id,enabled,position) VALUES (?,?,?,?,?,?,?,?,?) "
+            "use_imdb_id,enabled,position,source) VALUES (?,?,?,?,?,?,?,?,?,?) "
             "ON CONFLICT(media_type,id) DO UPDATE SET "
             "name=excluded.name, keywords=excluded.keywords, chat_ids=excluded.chat_ids, "
             "sort_by=excluded.sort_by, use_imdb_id=excluded.use_imdb_id, "
-            "enabled=excluded.enabled, position=excluded.position",
+            "enabled=excluded.enabled, position=excluded.position, source=excluded.source",
             (
                 data["media_type"], data["id"], data["name"],
                 data.get("keywords", ""), data.get("chat_ids", ""),
                 data.get("sort_by", "posted_at"), int(bool(data.get("use_imdb_id", True))),
                 int(bool(data.get("enabled", True))), int(data.get("position", 0)),
+                data.get("source", "telegram"),
             ),
         )
 
